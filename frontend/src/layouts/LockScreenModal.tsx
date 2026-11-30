@@ -6,6 +6,7 @@ interface LockScreenModalProps {
   isOpen: boolean;
   staff: StaffUser;
   outletName: string;
+  onVerifyPin: (pin: string) => Promise<{ok: boolean; error?: string}>;
   onUnlock: () => void;
   onLogout: () => void;
 }
@@ -14,44 +15,61 @@ export const LockScreenModal: React.FC<LockScreenModalProps> = ({
   isOpen,
   staff,
   outletName,
+  onVerifyPin,
   onUnlock,
   onLogout,
 }) => {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+
+  const submitPin = useCallback(
+    async (entered: string) => {
+      setIsVerifying(true);
+      setError(null);
+      try {
+        const res = await onVerifyPin(entered);
+        if (res.ok) {
+          setPin('');
+          onUnlock();
+        } else {
+          setError(res.error ?? 'Incorrect lock PIN. Try again.');
+          window.setTimeout(() => setPin(''), 300);
+        }
+      } finally {
+        setIsVerifying(false);
+      }
+    },
+    [onVerifyPin, onUnlock],
+  );
 
   const handleDigit = useCallback(
     (digit: string) => {
+      if (isVerifying) return;
       setError(null);
       setPin((prev) => {
         if (prev.length >= 4) return prev;
         const next = `${prev}${digit}`;
         if (next.length === 4) {
-          if (next === staff.pinCode) {
-            window.setTimeout(() => {
-              setPin('');
-              onUnlock();
-            }, 80);
-          } else {
-            setError('Incorrect lock PIN. Try again.');
-            window.setTimeout(() => setPin(''), 350);
-          }
+          void submitPin(next);
         }
         return next;
       });
     },
-    [staff.pinCode, onUnlock],
+    [isVerifying, submitPin],
   );
 
   const handleBackspace = useCallback(() => {
+    if (isVerifying) return;
     setError(null);
     setPin((prev) => prev.slice(0, -1));
-  }, []);
+  }, [isVerifying]);
 
   const handleClear = useCallback(() => {
+    if (isVerifying) return;
     setError(null);
     setPin('');
-  }, []);
+  }, [isVerifying]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -109,7 +127,9 @@ export const LockScreenModal: React.FC<LockScreenModalProps> = ({
           {error ? (
             <p className="mt-2 text-xs font-medium text-[#E85D35]">{error}</p>
           ) : (
-            <p className="mt-2 text-xs text-[#737780]">Enter your 4-digit lock PIN</p>
+            <p className="mt-2 text-xs text-[#737780]">
+              {isVerifying ? 'Verifying PIN...' : 'Enter your 4-digit lock PIN'}
+            </p>
           )}
         </div>
 
@@ -119,31 +139,35 @@ export const LockScreenModal: React.FC<LockScreenModalProps> = ({
             <button
               key={digit}
               type="button"
+              disabled={isVerifying}
               onClick={() => handleDigit(digit)}
-              className="flex h-13 items-center justify-center rounded-xl border border-[#E5E7EB] bg-[#F5F6F8] font-mono text-lg font-semibold text-[#202124] transition-all hover:bg-[#ECEEF2] active:scale-[0.96] active:bg-[#E5E7EB]"
+              className="flex h-13 items-center justify-center rounded-xl border border-[#E5E7EB] bg-[#F5F6F8] font-mono text-lg font-semibold text-[#202124] transition-all hover:bg-[#ECEEF2] active:scale-[0.96] active:bg-[#E5E7EB] disabled:opacity-60"
             >
               {digit}
             </button>
           ))}
           <button
             type="button"
+            disabled={isVerifying}
             onClick={handleClear}
-            className="flex h-13 items-center justify-center rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#737780] transition-all hover:bg-[#F5F6F8] hover:text-[#202124] active:scale-[0.96]"
+            className="flex h-13 items-center justify-center rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#737780] transition-all hover:bg-[#F5F6F8] hover:text-[#202124] active:scale-[0.96] disabled:opacity-60"
           >
             Clear
           </button>
           <button
             type="button"
+            disabled={isVerifying}
             onClick={() => handleDigit('0')}
-            className="flex h-13 items-center justify-center rounded-xl border border-[#E5E7EB] bg-[#F5F6F8] font-mono text-lg font-semibold text-[#202124] transition-all hover:bg-[#ECEEF2] active:scale-[0.96] active:bg-[#E5E7EB]"
+            className="flex h-13 items-center justify-center rounded-xl border border-[#E5E7EB] bg-[#F5F6F8] font-mono text-lg font-semibold text-[#202124] transition-all hover:bg-[#ECEEF2] active:scale-[0.96] active:bg-[#E5E7EB] disabled:opacity-60"
           >
             0
           </button>
           <button
             type="button"
+            disabled={isVerifying}
             onClick={handleBackspace}
             aria-label="Backspace"
-            className="flex h-13 items-center justify-center rounded-xl border border-[#E5E7EB] bg-white text-[#737780] transition-all hover:bg-[#F5F6F8] hover:text-[#202124] active:scale-[0.96]"
+            className="flex h-13 items-center justify-center rounded-xl border border-[#E5E7EB] bg-white text-[#737780] transition-all hover:bg-[#F5F6F8] hover:text-[#202124] active:scale-[0.96] disabled:opacity-60"
           >
             <Delete className="h-5 w-5" />
           </button>

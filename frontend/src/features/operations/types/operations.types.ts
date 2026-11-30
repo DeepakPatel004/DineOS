@@ -1,5 +1,6 @@
 import type {
   ActiveOrderSummary,
+  ArchitecturalFixture,
   DataSourceMode,
   FloorNotification,
   FloorTable,
@@ -11,22 +12,23 @@ import type {
   Outlet,
   TableDerivedStatus,
   TableShape,
+  TakeawayOrderResult,
 } from '@/src/features/floor/types/floor.types';
 
 export type UserRole = 'BRAND_ADMIN' | 'OUTLET_STAFF' | 'KITCHEN_STAFF';
 
 export interface StaffUser {
   id: string;
+  brandId?: string;
   name: string;
   email: string;
-  password: string;
   initials: string;
   role: UserRole;
   roleLabel: string;
-  pinCode: string;
-  /** True once a staff member updates their own lock PIN after initial Admin setup */
-  pinChangedByStaff?: boolean;
+  hasPin?: boolean;
+  pinChangedByUser?: boolean;
   assignedOutletIds: string[];
+  accessibleOutletIds?: string[];
   isActive: boolean;
 }
 
@@ -50,10 +52,11 @@ export interface MenuItem {
   description: string;
   basePrice: number;
   gstRate: number;
+  taxRate?: number;
   imageUrl?: string;
   isActive: boolean;
   isVeg: boolean;
-  /** Optional item-level discount percentage (0 - 90) managed by Brand Admin (takes precedence over category discount when active for outlet) */
+  /** Optional item-level discount percentage (0 - 90) managed by Brand Admin */
   discountPercent: number;
   /** 'ALL' for all outlets or an array of selected outletIds */
   discountScope: DiscountScope;
@@ -72,6 +75,7 @@ export interface EffectiveItemPricing {
 export interface AuditLogEntry {
   id: string;
   outletId: string | 'ALL';
+  outletName?: string | null;
   category: 'OUTLET' | 'FLOOR' | 'MENU' | 'INVENTORY' | 'STAFF' | 'ORDER';
   action: string;
   detail: string;
@@ -92,6 +96,8 @@ export interface Ingredient {
 
 export interface RecipeComponent {
   ingredientId: string;
+  ingredientName?: string;
+  baseUnit?: BaseUnit;
   quantityPerUnit: number;
 }
 
@@ -110,7 +116,7 @@ export interface InventoryMovement {
   baseUnit: BaseUnit;
   movementType: MovementType;
   delta: number;
-  balanceAfter: number;
+  balanceAfter?: number;
   reason: string;
   referenceCode?: string;
   createdAt: string;
@@ -160,10 +166,11 @@ export interface PaymentRecord {
   id: string;
   outletId: string;
   orderId: string;
-  billNumber: string;
+  billNumber?: string;
   method: PaymentMethod;
   amount: number;
   reference?: string;
+  gatewayProvider?: 'MANUAL' | 'RAZORPAY';
   recordedBy: string;
   createdAt: string;
 }
@@ -200,6 +207,7 @@ export interface ManagedOrder {
   billNumber?: string;
   billFrozen: boolean;
   payments: PaymentRecord[];
+  kots?: Array<{id: string; kotNumber: string; status: KotStatus}>;
 }
 
 export interface BillCalculationLine {
@@ -230,6 +238,8 @@ export interface DashboardMetrics {
   collectedRevenue: number;
   closedOrderCount: number;
   averageOrderValue: number;
+  taxCollected?: number;
+  discountTotal?: number;
   paymentBreakdown: Record<PaymentMethod, number>;
   openOrdersCount: number;
   pendingKotsCount: number;
@@ -304,6 +314,7 @@ export const ROLE_PERMISSIONS: Record<
 
 export type {
   ActiveOrderSummary,
+  ArchitecturalFixture,
   DataSourceMode,
   FloorNotification,
   FloorTable,
@@ -315,4 +326,5 @@ export type {
   Outlet,
   TableDerivedStatus,
   TableShape,
+  TakeawayOrderResult,
 };

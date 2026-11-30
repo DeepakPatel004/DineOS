@@ -1,5 +1,6 @@
 import { withTransaction } from '../../common/db/pool.js';
 import { badRequest, conflict, notFound } from '../../common/errors/AppError.js';
+import { resolveEffectiveMenuPricing } from '../../common/money/menuPricing.js';
 
 function mapCategory(row) {
   return {
@@ -8,12 +9,23 @@ function mapCategory(row) {
     name: row.name,
     displayOrder: row.display_order,
     isActive: row.is_active,
+    discountPercent: Number(row.discount_percent || 0),
+    discountScope: row.discount_scope ?? 'ALL',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
 function mapOutletMenuItem(row) {
+  const pricing = resolveEffectiveMenuPricing({
+    basePrice: row.base_price,
+    itemDiscountPercent: row.item_discount_percent,
+    itemDiscountScope: row.item_discount_scope,
+    categoryDiscountPercent: row.category_discount_percent,
+    categoryDiscountScope: row.category_discount_scope,
+    outletId: row.outlet_id,
+  });
+
   return {
     id: row.id,
     outletId: row.outlet_id,
@@ -24,6 +36,11 @@ function mapOutletMenuItem(row) {
     name: row.name,
     description: row.description,
     basePrice: Number(row.base_price),
+    effectivePrice: pricing.effectivePrice,
+    appliedDiscountPercent: pricing.discountPercent,
+    discountSource: pricing.discountSource,
+    discountPercent: Number(row.item_discount_percent || 0),
+    discountScope: row.item_discount_scope ?? 'ALL',
     taxRate: Number(row.tax_rate),
     imageUrl: row.image_url,
     isVeg: row.is_veg,
@@ -49,6 +66,8 @@ function mapBrandMenuItem(row) {
     imageUrl: row.image_url,
     isVeg: row.is_veg,
     isActive: row.is_active,
+    discountPercent: Number(row.discount_percent || 0),
+    discountScope: row.discount_scope ?? 'ALL',
     outletAvailability: row.outlet_availability || {},
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -73,6 +92,8 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
             name: input.name,
             displayOrder: input.displayOrder,
             isActive: input.isActive,
+            discountPercent: input.discountPercent ?? 0,
+            discountScope: input.discountScope ?? 'ALL',
           });
         } catch (err) {
           if (err.code === '23505') {
@@ -253,6 +274,8 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
             imageUrl: normalizedImageUrl,
             isVeg: input.isVeg,
             isActive: input.isActive,
+            discountPercent: input.discountPercent,
+            discountScope: input.discountScope,
           });
         } catch (err) {
           if (err.code === '23505') {
@@ -317,6 +340,8 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
             imageUrl: normalizedImageUrl,
             isVeg: input.isVeg,
             isActive: input.isActive,
+            discountPercent: input.discountPercent,
+            discountScope: input.discountScope,
           });
         } catch (err) {
           if (err.code === '23505') {

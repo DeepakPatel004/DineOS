@@ -1,4 +1,5 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import {
   AlertTriangle,
   BookOpen,
@@ -13,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import {operationsStore} from '@/src/features/operations/services/operations.store';
+import {liveApi} from '@/src/features/operations/services/live-api';
 import type {
   BaseUnit,
   Ingredient,
@@ -53,16 +54,10 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   outletId,
   outlets = [],
   onSelectOutlet,
-  currentUser,
-  revision,
   onMutated,
   onNotify,
 }) => {
-  const effectiveOutlets = useMemo<Outlet[]>(
-    () => (outlets.length > 0 ? outlets : operationsStore.outlets),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [outlets, revision],
-  );
+  const effectiveOutlets = useMemo<Outlet[]>(() => outlets, [outlets]);
 
   // 'ALL' shows every restaurant's stock separately side-by-side; or select a single restaurant
   const [viewScope, setViewScope] = useState<'ALL' | string>('ALL');
@@ -91,12 +86,8 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   const [thresholdDraft, setThresholdDraft] = useState('');
 
   // Recipe editor state
-  const [selectedDishId, setSelectedDishId] = useState<string>(
-    () => operationsStore.menuItems[0]?.id ?? 'item-margherita',
-  );
-  const [recipeDraft, setRecipeDraft] = useState<RecipeComponent[]>(() => [
-    ...(operationsStore.recipes[operationsStore.menuItems[0]?.id ?? 'item-margherita'] ?? []),
-  ]);
+  const [selectedDishId, setSelectedDishId] = useState<string>('');
+  const [recipeDraft, setRecipeDraft] = useState<RecipeComponent[]>([]);
   const [recipeDirty, setRecipeDirty] = useState(false);
   const [newIngId, setNewIngId] = useState<string>('');
   const [newIngQty, setNewIngQty] = useState<string>('50');
@@ -106,17 +97,66 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   const [ledgerTypeFilter, setLedgerTypeFilter] = useState<'ALL' | MovementType>('ALL');
   const [ledgerSearch, setLedgerSearch] = useState('');
 
+  const ingredientsQuery = useQuery({
+    queryKey: ['inventory-ingredients'],
+    queryFn: () => liveApi.listIngredients(),
+    staleTime: 15_000,
+  });
+
+  const menuItemsQuery = useQuery({
+    queryKey: ['menu-items-brand'],
+    queryFn: () => liveApi.listBrandMenuItems(true),
+    staleTime: 30_000,
+  });
+
+  const recipesQuery = useQuery({
+    queryKey: ['inventory-recipes'],
+    queryFn: () => liveApi.listAllRecipes(),
+    staleTime: 30_000,
+  });
+
+  const ledgerQuery = useQuery({
+    queryKey: ['inventory-ledger', viewScope, effectiveOutlets.map((o) => o.id).join(',')],
+    queryFn: async () => {
+      const targetIds =
+        viewScope === 'ALL'
+          ? effectiveOutlets.map((o) => o.id)
+          : [viewScope].filter(Boolean);
+      const lists = await Promise.all(targetIds.map((id) => liveApi.listInventoryLedger(id)));
+      return lists
+        .flat()
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    },
+    enabled: effectiveOutlets.length > 0,
+    staleTime: 10_000,
+  });
+
   const displayedOutlets = useMemo(() => {
     if (viewScope === 'ALL') return effectiveOutlets;
     const found = effectiveOutlets.find((o) => o.id === viewScope);
     return found ? [found] : effectiveOutlets;
   }, [effectiveOutlets, viewScope]);
 
-  const ingredients = useMemo(
-    () => [...operationsStore.ingredients],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [revision, outletId],
-  );
+  const ingredients = useMemo(() => ingredientsQuery.data ?? [], [ingredientsQuery.data]);
+  const menuItems = useMemo(() => menuItemsQuery.data ?? [], [menuItemsQuery.data]);
+  const recipesMap = useMemo(() => recipesQuery.data ?? {}, [recipesQuery.data]);
+
+  // Select first dish cleanly when menu items load
+  useEffect(() => {
+    if (menuItems.length > 0 && !menuItems.some((m) => m.id === selectedDishId)) {
+      const firstId = menuItems[0].id;
+      setSelectedDishId(firstId);
+      setRecipeDraft([...(recipesMap[firstId] ?? [])]);
+      setRecipeDirty(false);
+    }
+  }, [menuItems, selectedDishId, recipesMap]);
+
+  // Sync draft when recipes finish loading initially
+  useEffect(() => {
+    if (selectedDishId && !recipeDirty && recipesMap[selectedDishId]) {
+      setRecipeDraft([...(recipesMap[selectedDishId] ?? [])]);
+    }
+  }, [recipesMap, selectedDishId, recipeDirty]);
 
   const lowStockCount = useMemo(() => {
     return ingredients.filter((ing) =>
@@ -136,12 +176,6 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     });
   }, [ingredients, displayedOutlets, onlyLowStock, search]);
 
-  const menuItems = useMemo(
-    () => [...operationsStore.menuItems],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [revision],
-  );
-
   const filteredRecipeDishes = useMemo(() => {
     const q = recipeSearch.trim().toLowerCase();
     if (!q) return menuItems;
@@ -155,7 +189,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
   const outletMovements = useMemo(() => {
     const q = ledgerSearch.trim().toLowerCase();
-    return operationsStore.movements.filter((m) => {
+    return (ledgerQuery.data ?? []).filter((m) => {
       if (viewScope !== 'ALL' && m.outletId !== viewScope) return false;
       if (ledgerTypeFilter !== 'ALL' && m.movementType !== ledgerTypeFilter) return false;
       if (
@@ -168,8 +202,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
       }
       return true;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewScope, revision, ledgerTypeFilter, ledgerSearch]);
+  }, [ledgerQuery.data, viewScope, ledgerTypeFilter, ledgerSearch]);
 
   const getOutletName = (id: string) =>
     effectiveOutlets.find((o) => o.id === id)?.name ?? id;
@@ -187,7 +220,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     setAdjustReason(mode === 'ADDITION' ? 'Vendor restock delivery' : '');
   };
 
-  const handleSubmitAdjustment = (e: React.FormEvent) => {
+  const handleSubmitAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adjustTarget) return;
     const numericQty = Number(adjustQty);
@@ -216,15 +249,15 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
     try {
       for (const target of targetOutlets) {
-        operationsStore.adjustIngredientStock({
+        await liveApi.adjustStock({
           outletId: target.id,
           ingredientId: adjustTarget.id,
-          delta: signedDelta,
+          quantityDelta: signedDelta,
           movementType: adjustMode,
-          reason: adjustReason,
-          actorName: currentUser.name,
+          reason: adjustReason || (adjustMode === 'ADDITION' ? 'Vendor restock delivery' : 'Manual adjustment'),
         });
       }
+      await Promise.all([ingredientsQuery.refetch(), ledgerQuery.refetch()]);
       onMutated();
       const targetLabel =
         adjustTargetOutlet === 'ALL'
@@ -245,41 +278,23 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     }
   };
 
-  const handleCreateIngredient = (e: React.FormEvent) => {
+  const handleCreateIngredient = async (e: React.FormEvent) => {
     e.preventDefault();
     const openingQty = Math.max(0, Number(newIngOpening) || 0);
     try {
-      const firstOutletId =
+      const openingBalances =
         newIngOpeningScope === 'ALL'
-          ? (effectiveOutlets[0]?.id ?? outletId)
-          : newIngOpeningScope;
+          ? effectiveOutlets.map((o) => ({outletId: o.id, quantity: openingQty}))
+          : [{outletId: newIngOpeningScope || outletId, quantity: openingQty}];
 
-      const created = operationsStore.createIngredient({
+      const created = await liveApi.createIngredient({
         name: newIngName,
         baseUnit: newIngUnit,
         lowStockThreshold: Number(newIngThreshold) || 100,
-        openingBalanceForOutlet: {
-          outletId: firstOutletId,
-          quantity: openingQty,
-        },
-        actorName: currentUser.name,
+        openingBalances,
       });
 
-      // If applied to ALL restaurants, seed opening stock for every other restaurant as well
-      if (newIngOpeningScope === 'ALL' && openingQty > 0) {
-        for (const o of effectiveOutlets) {
-          if (o.id === firstOutletId) continue;
-          operationsStore.adjustIngredientStock({
-            outletId: o.id,
-            ingredientId: created.id,
-            delta: openingQty,
-            movementType: 'ADDITION',
-            reason: 'Initial opening stock',
-            actorName: currentUser.name,
-          });
-        }
-      }
-
+      await Promise.all([ingredientsQuery.refetch(), ledgerQuery.refetch()]);
       setIsAddIngredientOpen(false);
       setNewIngName('');
       setNewIngThreshold('300');
@@ -290,7 +305,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
         description:
           newIngOpeningScope === 'ALL'
             ? `Opening balance (${openingQty} ${created.baseUnit}) added to all restaurants.`
-            : `Opening balance recorded for ${getOutletName(firstOutletId)}.`,
+            : `Opening balance recorded for ${getOutletName(newIngOpeningScope || outletId)}.`,
         tone: 'success',
       });
     } catch (err) {
@@ -302,16 +317,13 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     }
   };
 
-  const handleSaveThreshold = (ingredientId: string) => {
+  const handleSaveThreshold = async (ingredientId: string) => {
     const num = Number(thresholdDraft);
     if (!Number.isFinite(num) || num <= 0) return;
     try {
-      const updated = operationsStore.updateIngredientThreshold(
-        ingredientId,
-        num,
-        currentUser.name,
-      );
+      const updated = await liveApi.updateIngredient(ingredientId, {lowStockThreshold: num});
       setEditingThresholdId(null);
+      await ingredientsQuery.refetch();
       onMutated();
       onNotify({
         title: `${updated.name} threshold updated`,
@@ -329,7 +341,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
   const handleSelectDishForRecipe = (dishId: string) => {
     setSelectedDishId(dishId);
-    setRecipeDraft([...(operationsStore.recipes[dishId] ?? [])]);
+    setRecipeDraft([...(recipesMap[dishId] ?? [])]);
     setRecipeDirty(false);
     setNewIngId('');
   };
@@ -364,17 +376,30 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     setRecipeDirty(true);
   };
 
-  const handleSaveRecipe = () => {
+  const handleSaveRecipe = async () => {
     if (!selectedDish) return;
-    operationsStore.updateDishRecipe(selectedDish.id, recipeDraft);
-    setRecipeDraft([...(operationsStore.recipes[selectedDish.id] ?? [])]);
-    setRecipeDirty(false);
-    onMutated();
-    onNotify({
-      title: `Recipe saved for ${selectedDish.name}`,
-      description: 'Updated recipe quantities will apply to new kitchen orders.',
-      tone: 'success',
-    });
+    try {
+      await liveApi.saveItemRecipe(
+        selectedDish.id,
+        recipeDraft
+          .filter((c) => c.quantityPerUnit > 0)
+          .map((c) => ({ingredientId: c.ingredientId, quantityPerUnit: c.quantityPerUnit})),
+      );
+      await recipesQuery.refetch();
+      setRecipeDirty(false);
+      onMutated();
+      onNotify({
+        title: `Recipe saved for ${selectedDish.name}`,
+        description: 'Updated recipe quantities will apply to new kitchen orders.',
+        tone: 'success',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Failed to save recipe',
+        description: err instanceof Error ? err.message : 'Could not update recipe.',
+        tone: 'error',
+      });
+    }
   };
 
   const availableIngredientsForRecipe = useMemo(() => {
@@ -685,7 +710,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
             </div>
             <div className="grid min-h-0 flex-1 grid-cols-2 gap-1.5 overflow-y-auto p-2 dine-scroll md:grid-cols-1 md:gap-1">
               {filteredRecipeDishes.map((dish) => {
-                const count = (operationsStore.recipes[dish.id] ?? []).length;
+                const count = (recipesMap[dish.id] ?? []).length;
                 const isSelected = selectedDish?.id === dish.id;
                 return (
                   <button
@@ -955,7 +980,9 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                             {mov.delta} {mov.baseUnit}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-[#202124] tabular-nums whitespace-nowrap">
-                            {mov.balanceAfter} {mov.baseUnit}
+                            {mov.balanceAfter !== undefined
+                              ? `${mov.balanceAfter} ${mov.baseUnit}`
+                              : (mov.referenceCode ?? '—')}
                           </td>
                           <td className="px-4 py-2.5 text-[#737780]">
                             {mov.referenceCode && (

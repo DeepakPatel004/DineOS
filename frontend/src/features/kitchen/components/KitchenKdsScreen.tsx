@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo, useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import {AlertCircle, CheckCircle2, ChefHat, Clock, Flame, History, RefreshCw} from 'lucide-react';
-import {operationsStore} from '@/src/features/operations/services/operations.store';
+import {liveApi} from '@/src/features/operations/services/live-api';
 import type {KitchenTicket, StaffUser} from '@/src/features/operations/types/operations.types';
 import {formatElapsedMinutes} from '@/src/utils/format';
 
@@ -16,13 +17,12 @@ interface KitchenKdsScreenProps {
 export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
   outletId,
   outletName,
-  currentUser,
-  revision,
   onMutated,
   onNotify,
 }) => {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [ticketErrors, setTicketErrors] = useState<Record<string, string>>({});
+  const [busyTicketIds, setBusyTicketIds] = useState<Record<string, boolean>>({});
   const [viewMode, setViewMode] = useState<'QUEUE' | 'HISTORY'>('QUEUE');
 
   // 5-second KDS live age & queue polling tick (Part C.1 & E of PDF)
@@ -31,10 +31,17 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
+  const ticketsQuery = useQuery({
+    queryKey: ['kitchen-tickets', outletId],
+    queryFn: () => liveApi.listKitchenTickets(outletId),
+    enabled: Boolean(outletId),
+    refetchInterval: 5000,
+    staleTime: 4000,
+  });
+
   const allOutletKots = useMemo(
-    () => operationsStore.kots.filter((k) => k.outletId === outletId),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [outletId, revision],
+    () => ticketsQuery.data ?? [],
+    [ticketsQuery.data],
   );
 
   const outletKots = useMemo(
@@ -53,22 +60,21 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
     [allOutletKots],
   );
 
-  const handleStartPreparing = (kot: KitchenTicket) => {
+  const handleStartPreparing = async (kot: KitchenTicket) => {
+    if (busyTicketIds[kot.id]) return;
     setTicketErrors((prev) => {
       const copy = {...prev};
       delete copy[kot.id];
       return copy;
     });
+    setBusyTicketIds((prev) => ({...prev, [kot.id]: true}));
     try {
-      operationsStore.startPreparingKot({
-        outletId,
-        kotId: kot.id,
-        actorName: currentUser.name,
-      });
+      await liveApi.updateKitchenTicketStatus(kot.id, 'PREPARING');
+      await ticketsQuery.refetch();
       onMutated();
       onNotify({
         title: `${kot.kotNumber} moved to Preparing`,
-        description: 'Kitchen preparation started and ingredient stock updated.',
+        description: 'Kitchen preparation started and ingredient stock deducted atomically.',
         tone: 'success',
       });
     } catch (err) {
@@ -79,12 +85,17 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
         description: message,
         tone: 'error',
       });
+    } finally {
+      setBusyTicketIds((prev) => ({...prev, [kot.id]: false}));
     }
   };
 
-  const handleMarkReady = (kot: KitchenTicket) => {
+  const handleMarkReady = async (kot: KitchenTicket) => {
+    if (busyTicketIds[kot.id]) return;
+    setBusyTicketIds((prev) => ({...prev, [kot.id]: true}));
     try {
-      operationsStore.markKotReady({outletId, kotId: kot.id});
+      await liveApi.updateKitchenTicketStatus(kot.id, 'READY');
+      await ticketsQuery.refetch();
       onMutated();
       onNotify({
         title: `${kot.kotNumber} marked Ready`,
@@ -97,6 +108,8 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
         description: err instanceof Error ? err.message : 'Invalid KOT state.',
         tone: 'error',
       });
+    } finally {
+      setBusyTicketIds((prev) => ({...prev, [kot.id]: false}));
     }
   };
 

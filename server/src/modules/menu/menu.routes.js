@@ -20,10 +20,14 @@ const listCategoriesQuerySchema = z.object({
   includeInactive: boolQuerySchema,
 });
 
+const discountScopeSchema = z.union([z.literal('ALL'), z.array(z.string().uuid())]);
+
 const createCategorySchema = z.object({
   name: z.string().trim().min(1).max(80),
   displayOrder: z.coerce.number().int().min(0).max(9999).default(0),
   isActive: z.boolean().default(true),
+  discountPercent: z.coerce.number().min(0).max(90).default(0),
+  discountScope: discountScopeSchema.default('ALL'),
 });
 
 const categoryIdParamsSchema = z.object({
@@ -35,6 +39,8 @@ const updateCategorySchema = z
     name: z.string().trim().min(1).max(80).optional(),
     displayOrder: z.coerce.number().int().min(0).max(9999).optional(),
     isActive: z.boolean().optional(),
+    discountPercent: z.coerce.number().min(0).max(90).optional(),
+    discountScope: discountScopeSchema.optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: 'At least one field must be provided.' });
 
@@ -63,6 +69,8 @@ const createItemSchema = z.object({
   imageUrl: z.string().trim().max(3_000_000).nullable().optional(),
   isVeg: z.boolean().default(true),
   isActive: z.boolean().default(true),
+  discountPercent: z.coerce.number().min(0).max(90).default(0),
+  discountScope: discountScopeSchema.default('ALL'),
   availableOutletIds: z.array(z.string().uuid()).default([]),
 });
 
@@ -76,6 +84,8 @@ const updateItemSchema = z
     imageUrl: z.string().trim().max(3_000_000).nullable().optional(),
     isVeg: z.boolean().optional(),
     isActive: z.boolean().optional(),
+    discountPercent: z.coerce.number().min(0).max(90).optional(),
+    discountScope: discountScopeSchema.optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: 'At least one field must be provided.' });
 

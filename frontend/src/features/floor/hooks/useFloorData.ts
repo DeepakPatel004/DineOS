@@ -2,7 +2,6 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {floorService} from '../services/floor.service';
 import type {
   CreateTakeawayPayload,
-  DataSourceMode,
   FloorSummaryCounts,
   FloorTable,
   RequestBillPayload,
@@ -10,78 +9,83 @@ import type {
 } from '../types/floor.types';
 
 export const floorQueryKeys = {
-  outlets: (mode: DataSourceMode) => ['outlets', mode] as const,
-  floors: (outletId: string, mode: DataSourceMode) => ['floors', outletId, mode] as const,
-  tables: (outletId: string, floorId: string, mode: DataSourceMode) =>
-    ['tables', outletId, floorId, mode] as const,
-  notifications: (outletId: string, mode: DataSourceMode) => ['notifications', outletId, mode] as const,
+  outlets: () => ['outlets', 'live'] as const,
+  floors: (outletId: string) => ['floors', outletId, 'live'] as const,
+  tables: (outletId: string, floorId: string) => ['tables', outletId, floorId, 'live'] as const,
+  notifications: (outletId: string) => ['notifications', outletId, 'live'] as const,
 };
 
-export function useOutlets(mode: DataSourceMode) {
+export function useOutlets(enabled = true) {
   return useQuery({
-    queryKey: floorQueryKeys.outlets(mode),
-    queryFn: () => floorService.fetchOutlets(mode),
+    queryKey: floorQueryKeys.outlets(),
+    queryFn: () => floorService.fetchOutlets(),
+    enabled,
     staleTime: 60_000,
-    retry: mode === 'live' ? 1 : 0,
+    retry: 1,
   });
 }
 
-export function useFloors(outletId: string, mode: DataSourceMode) {
+export function useFloors(outletId: string) {
   return useQuery({
-    queryKey: floorQueryKeys.floors(outletId, mode),
-    queryFn: () => floorService.fetchFloors(outletId, mode),
+    queryKey: floorQueryKeys.floors(outletId),
+    queryFn: () => floorService.fetchFloors(outletId),
     enabled: Boolean(outletId),
-    staleTime: 60_000,
-    retry: mode === 'live' ? 1 : 0,
+    staleTime: 30_000,
+    retry: 1,
   });
 }
 
-export function useFloorTables(outletId: string, floorId: string, mode: DataSourceMode) {
+export function useFloorTables(outletId: string, floorId: string) {
   return useQuery({
-    queryKey: floorQueryKeys.tables(outletId, floorId, mode),
-    queryFn: () => floorService.fetchTables(outletId, floorId, mode),
+    queryKey: floorQueryKeys.tables(outletId, floorId),
+    queryFn: () => floorService.fetchTables(outletId, floorId),
     enabled: Boolean(outletId && floorId),
-    staleTime: 10_000,
-    retry: mode === 'live' ? 1 : 0,
+    staleTime: 8_000,
+    refetchInterval: 10_000,
+    retry: 1,
   });
 }
 
-export function useFloorNotifications(outletId: string, mode: DataSourceMode) {
+export function useFloorNotifications(outletId: string) {
   return useQuery({
-    queryKey: floorQueryKeys.notifications(outletId, mode),
-    queryFn: () => floorService.fetchNotifications(outletId, mode),
+    queryKey: floorQueryKeys.notifications(outletId),
+    queryFn: () => floorService.fetchNotifications(outletId),
     enabled: Boolean(outletId),
     staleTime: 15_000,
   });
 }
 
-export function useStartOrderMutation(mode: DataSourceMode) {
+export function useStartOrderMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: StartOrderPayload) => floorService.startOrder(payload, mode),
-    onSuccess: (_updatedTable, variables) => {
+    mutationFn: (payload: StartOrderPayload) => floorService.startOrder(payload),
+    onSuccess: (_res, variables) => {
       void queryClient.invalidateQueries({queryKey: ['tables', variables.outletId]});
+      void queryClient.invalidateQueries({queryKey: ['floors', variables.outletId]});
+      void queryClient.invalidateQueries({queryKey: ['orders', variables.outletId]});
       void queryClient.invalidateQueries({queryKey: ['notifications', variables.outletId]});
     },
   });
 }
 
-export function useRequestBillMutation(mode: DataSourceMode) {
+export function useRequestBillMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: RequestBillPayload) => floorService.requestBill(payload, mode),
-    onSuccess: (_updatedTable, variables) => {
+    mutationFn: (payload: RequestBillPayload) => floorService.requestBill(payload),
+    onSuccess: (_res, variables) => {
       void queryClient.invalidateQueries({queryKey: ['tables', variables.outletId]});
+      void queryClient.invalidateQueries({queryKey: ['orders', variables.outletId]});
       void queryClient.invalidateQueries({queryKey: ['notifications', variables.outletId]});
     },
   });
 }
 
-export function useCreateTakeawayMutation(mode: DataSourceMode) {
+export function useCreateTakeawayMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: CreateTakeawayPayload) => floorService.createTakeawayOrder(payload, mode),
+    mutationFn: (payload: CreateTakeawayPayload) => floorService.createTakeawayOrder(payload),
     onSuccess: (_result, variables) => {
+      void queryClient.invalidateQueries({queryKey: ['orders', variables.outletId]});
       void queryClient.invalidateQueries({queryKey: ['notifications', variables.outletId]});
     },
   });

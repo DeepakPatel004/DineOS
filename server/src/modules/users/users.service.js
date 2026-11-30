@@ -149,6 +149,43 @@ export function createUsersService({ usersRepo, dbPool, env }) {
       });
     },
 
+    async deleteUser({ actor, userId }) {
+      if (userId === actor.id) {
+        throw badRequest('CANNOT_SELF_DELETE', 'You cannot remove your own active account.');
+      }
+      return withTransaction(dbPool, async (client) => {
+        const existing = await usersRepo.findByIdInBrand(client, userId, actor.brandId);
+        if (!existing) {
+          throw notFound('User not found.');
+        }
+
+        const hasRefs = await usersRepo.hasUserReferences(client, userId);
+        if (hasRefs) {
+          await usersRepo.updateUser(client, userId, { isActive: false });
+          await usersRepo.writeAuditLog(client, {
+            brandId: actor.brandId,
+            actorUserId: actor.id,
+            action: 'USER_DEACTIVATED',
+            entityType: 'app_user',
+            entityId: userId,
+            metadata: { email: existing.email, softDeleted: true },
+          });
+          return { id: userId, deleted: false, deactivated: true };
+        }
+
+        await usersRepo.deleteUserHard(client, userId, actor.brandId);
+        await usersRepo.writeAuditLog(client, {
+          brandId: actor.brandId,
+          actorUserId: actor.id,
+          action: 'USER_DELETED',
+          entityType: 'app_user',
+          entityId: userId,
+          metadata: { email: existing.email },
+        });
+        return { id: userId, deleted: true, deactivated: false };
+      });
+    },
+
     async listAuditLogs({ actor, query }) {
       if (query.outletId && !actor.accessibleOutletIds.includes(query.outletId)) {
         throw notFound('Outlet not found.');

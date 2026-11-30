@@ -1,4 +1,5 @@
 import React, {useMemo, useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import {
   AlertCircle,
   CheckCircle2,
@@ -14,11 +15,12 @@ import {
   X,
 } from 'lucide-react';
 import {DishImage} from '@/src/components/ui/DishImage';
+import {liveApi} from '@/src/features/operations/services/live-api';
 import {
   calculateOrderBill,
-  doesDiscountScopeMatchOutlet,
-  operationsStore,
-} from '@/src/features/operations/services/operations.store';
+  resolveEffectiveItemPricing,
+  scopeAppliesToOutlet,
+} from '@/src/features/operations/services/pricing';
 import type {
   ManagedOrder,
   ManagedOrderLine,
@@ -27,6 +29,12 @@ import type {
   StaffUser,
 } from '@/src/features/operations/types/operations.types';
 import {formatElapsedMinutes, formatINR} from '@/src/utils/format';
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, any>) => {open: () => void};
+  }
+}
 
 interface OrdersPosScreenProps {
   outletId: string;
@@ -42,25 +50,12 @@ interface OrdersPosScreenProps {
 export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   outletId,
   outletName,
-  currentUser,
   initialOrderId,
-  revision,
   onMutated,
   onNotify,
   onReturnToFloor,
 }) => {
-  const openOrders = useMemo(
-    () =>
-      operationsStore.orders.filter(
-        (o) => o.outletId === outletId && o.state !== 'CLOSED' && o.state !== 'CANCELLED',
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [outletId, revision],
-  );
-
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(
-    initialOrderId ?? openOrders[0]?.id ?? null,
-  );
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(initialOrderId);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
   const [menuSearch, setMenuSearch] = useState('');
   const [noteEditingLineId, setNoteEditingLineId] = useState<string | null>(null);
@@ -76,42 +71,84 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   const [payMethod, setPayMethod] = useState<PaymentMethod>('UPI');
   const [payAmount, setPayAmount] = useState('');
   const [payReference, setPayReference] = useState('');
+  const [isBusy, setIsBusy] = useState(false);
 
-  // Keep selected order synced if initialOrderId changes or list updates
-  const activeOrder: ManagedOrder | null = useMemo(() => {
-    if (selectedOrderId) {
-      const found = openOrders.find((o) => o.id === selectedOrderId);
-      if (found) return found;
+  const ordersQuery = useQuery({
+    queryKey: ['orders', outletId],
+    queryFn: () => liveApi.listOrders(outletId),
+    enabled: Boolean(outletId),
+    staleTime: 5_000,
+    refetchInterval: 10_000,
+  });
+
+  const openOrders = useMemo(
+    () =>
+      (ordersQuery.data ?? []).filter(
+        (o) => o.state !== 'CLOSED' && o.state !== 'CANCELLED',
+      ),
+    [ordersQuery.data],
+  );
+
+  const activeOrderId = useMemo(() => {
+    if (selectedOrderId && openOrders.some((o) => o.id === selectedOrderId)) {
+      return selectedOrderId;
     }
-    if (initialOrderId) {
-      const fromInit = openOrders.find((o) => o.id === initialOrderId);
-      if (fromInit) return fromInit;
+    if (initialOrderId && openOrders.some((o) => o.id === initialOrderId)) {
+      return initialOrderId;
     }
-    return openOrders[0] ?? null;
+    return openOrders[0]?.id ?? null;
   }, [openOrders, selectedOrderId, initialOrderId]);
 
+  const orderDetailQuery = useQuery({
+    queryKey: ['order-detail', activeOrderId],
+    queryFn: () => liveApi.getOrderDetail(activeOrderId!),
+    enabled: Boolean(activeOrderId),
+    staleTime: 4_000,
+    refetchInterval: 8_000,
+  });
+
+  const menuBundleQuery = useQuery({
+    queryKey: ['outlet-menu', outletId],
+    queryFn: () => liveApi.listOutletMenuBundle(outletId),
+    enabled: Boolean(outletId),
+    staleTime: 30_000,
+  });
+
+  const activeOrder: ManagedOrder | null = useMemo(
+    () =>
+      orderDetailQuery.data?.order ??
+      openOrders.find((o) => o.id === activeOrderId) ??
+      null,
+    [orderDetailQuery.data, openOrders, activeOrderId],
+  );
+
   const categories = useMemo(
-    () => [...operationsStore.categories].sort((a, b) => a.displayOrder - b.displayOrder),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [revision],
+    () =>
+      [...(menuBundleQuery.data?.categories ?? [])].sort(
+        (a, b) => a.displayOrder - b.displayOrder,
+      ),
+    [menuBundleQuery.data],
+  );
+
+  const allBundleItems = useMemo(
+    () => menuBundleQuery.data?.items ?? [],
+    [menuBundleQuery.data],
   );
 
   const menuItems = useMemo(() => {
     const q = menuSearch.trim().toLowerCase();
-    return operationsStore.menuItems.filter((item) => {
+    return allBundleItems.filter((item) => {
       if (selectedCategoryId !== 'ALL' && item.categoryId !== selectedCategoryId) return false;
       if (q && !item.name.toLowerCase().includes(q) && !item.description.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedCategoryId, menuSearch, revision]);
+  }, [allBundleItems, selectedCategoryId, menuSearch]);
 
   const billCalc = useMemo(
     () => (activeOrder ? calculateOrderBill(activeOrder) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeOrder, revision],
+    [activeOrder],
   );
 
   const unsubmittedCount = activeOrder
@@ -119,19 +156,18 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     : 0;
 
   const orderKots = useMemo(
-    () =>
-      activeOrder
-        ? operationsStore.kots.filter(
-            (k) => k.orderId === activeOrder.id && k.status !== 'CANCELLED',
-          )
-        : [],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeOrder, revision],
+    () => (activeOrder?.kots ?? []).filter((k) => k.status !== 'CANCELLED'),
+    [activeOrder],
   );
 
   const hasUnreadyKots = orderKots.some((k) => k.status === 'NEW' || k.status === 'PREPARING');
 
-  const handleAddItem = (itemId: string) => {
+  const refreshOrderQueries = async () => {
+    await Promise.all([ordersQuery.refetch(), orderDetailQuery.refetch()]);
+    onMutated();
+  };
+
+  const handleAddItem = async (itemId: string) => {
     if (!activeOrder) {
       onNotify({
         title: 'Select or open a table first',
@@ -141,13 +177,8 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       return;
     }
     try {
-      operationsStore.addItemToOrder({
-        outletId,
-        orderId: activeOrder.id,
-        itemId,
-        quantity: 1,
-      });
-      onMutated();
+      await liveApi.addOrderItem(activeOrder.id, {menuItemId: itemId, quantity: 1});
+      await refreshOrderQueries();
     } catch (err) {
       onNotify({
         title: 'Cannot add item',
@@ -157,37 +188,42 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     }
   };
 
-  const handleStepDraft = (lineId: string, delta: number) => {
+  const handleStepDraft = async (lineId: string, delta: number) => {
     if (!activeOrder) return;
+    const line = activeOrder.lines.find((l) => l.id === lineId);
+    if (!line) return;
+    const nextQty = line.quantity + delta;
+
     try {
-      operationsStore.updateDraftLine({
-        outletId,
-        orderId: activeOrder.id,
-        lineId,
-        deltaQty: delta,
-      });
-      onMutated();
+      if (nextQty <= 0 && line.submittedQuantity === 0) {
+        await liveApi.deleteOrderItem(activeOrder.id, lineId);
+      } else if (nextQty >= line.submittedQuantity) {
+        await liveApi.updateOrderItem(activeOrder.id, lineId, {quantity: nextQty});
+      } else {
+        onNotify({
+          title: 'Cannot edit submitted quantity',
+          description: 'Use Cancel with reason for items already sent to kitchen.',
+          tone: 'warning',
+        });
+        return;
+      }
+      await refreshOrderQueries();
     } catch (err) {
       onNotify({
-        title: 'Cannot edit submitted quantity',
+        title: 'Could not update item',
         description: err instanceof Error ? err.message : 'Use Cancel with reason for submitted items.',
         tone: 'warning',
       });
     }
   };
 
-  const handleSaveNote = (lineId: string) => {
+  const handleSaveNote = async (lineId: string) => {
     if (!activeOrder) return;
     try {
-      operationsStore.updateDraftLine({
-        outletId,
-        orderId: activeOrder.id,
-        lineId,
-        notes: noteDraft,
-      });
+      await liveApi.updateOrderItem(activeOrder.id, lineId, {notes: noteDraft});
       setNoteEditingLineId(null);
       setNoteDraft('');
-      onMutated();
+      await refreshOrderQueries();
     } catch (err) {
       onNotify({
         title: 'Could not update note',
@@ -197,18 +233,19 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     }
   };
 
-  const handleSendToKitchen = () => {
-    if (!activeOrder) return;
+  const handleSendToKitchen = async () => {
+    if (!activeOrder || isBusy) return;
+    setIsBusy(true);
     try {
-      const {kot} = operationsStore.sendToKitchen({
-        outletId,
-        orderId: activeOrder.id,
-      });
-      onMutated();
+      const {kot, stockWarnings} = await liveApi.sendToKitchen(activeOrder.id);
+      await refreshOrderQueries();
       onNotify({
         title: `${kot.kotNumber} sent to Kitchen`,
-        description: `${kot.lines.length} item${kot.lines.length === 1 ? '' : 's'} sent to ${outletName} kitchen.`,
-        tone: 'success',
+        description:
+          stockWarnings.length > 0
+            ? `${kot.lines.length} item(s) sent · Warning: ${stockWarnings.length} ingredient(s) low/short.`
+            : `${kot.lines.length} item${kot.lines.length === 1 ? '' : 's'} sent to ${outletName} kitchen.`,
+        tone: stockWarnings.length > 0 ? 'warning' : 'success',
       });
     } catch (err) {
       onNotify({
@@ -216,26 +253,25 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         description: err instanceof Error ? err.message : 'Please try again.',
         tone: 'error',
       });
+    } finally {
+      setIsBusy(false);
     }
   };
 
-  const handleConfirmCancelLine = (e: React.FormEvent) => {
+  const handleConfirmCancelLine = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeOrder || !cancelTargetLine) return;
     try {
-      operationsStore.cancelSubmittedLine({
-        outletId,
-        orderId: activeOrder.id,
-        lineId: cancelTargetLine.id,
-        cancelQty,
+      await liveApi.cancelSubmittedItem(activeOrder.id, cancelTargetLine.id, {
+        quantity: cancelQty,
         reason: cancelReason,
-        actorName: currentUser.name,
       });
+      const cancelledName = cancelTargetLine.nameSnapshot;
       setCancelTargetLine(null);
       setCancelReason('');
-      onMutated();
+      await refreshOrderQueries();
       onNotify({
-        title: `Cancelled ${cancelQty}× ${cancelTargetLine.nameSnapshot}`,
+        title: `Cancelled ${cancelQty}× ${cancelledName}`,
         description: 'Removed from the bill and stock updated automatically.',
         tone: 'warning',
       });
@@ -248,12 +284,12 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     }
   };
 
-  const handleOpenBilling = () => {
+  const handleOpenBilling = async () => {
     if (!activeOrder || !billCalc) return;
     try {
       if (activeOrder.state !== 'READY_FOR_BILLING' && unsubmittedCount === 0 && billCalc.lines.length > 0) {
-        operationsStore.requestBill({outletId, orderId: activeOrder.id});
-        onMutated();
+        await liveApi.generateBill(activeOrder.id);
+        await refreshOrderQueries();
       }
       setPayAmount(billCalc.outstandingBalance > 0 ? billCalc.outstandingBalance.toFixed(2) : '');
       setIsBillingModalOpen(true);
@@ -266,20 +302,21 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     }
   };
 
-  const handleApplyDiscount = () => {
+  const handleApplyDiscount = async () => {
     if (!activeOrder) return;
     const numeric = Number(discountValue);
     if (Number.isNaN(numeric) || numeric < 0) return;
     try {
-      operationsStore.applyOrderDiscount({
-        outletId,
-        orderId: activeOrder.id,
-        discount:
-          numeric === 0
-            ? {type: 'NONE', value: 0}
-            : {type: discountType, value: numeric},
+      const updatedBill = await liveApi.applyOrderDiscount(activeOrder.id, {
+        discountType: numeric === 0 ? 'NONE' : discountType,
+        discountValue: numeric === 0 ? null : numeric,
       });
-      onMutated();
+      await refreshOrderQueries();
+      if (updatedBill?.outstandingBalance !== undefined) {
+        setPayAmount(
+          updatedBill.outstandingBalance > 0 ? Number(updatedBill.outstandingBalance).toFixed(2) : '',
+        );
+      }
       onNotify({
         title: numeric === 0 ? 'Discount removed' : 'Order discount applied',
         description: 'Updated bill totals.',
@@ -294,35 +331,31 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     }
   };
 
-  const handleRecordPayment = (e: React.FormEvent) => {
+  const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeOrder) return;
+    if (!activeOrder || isBusy) return;
     const amount = Number(payAmount);
     if (Number.isNaN(amount) || amount <= 0) {
       onNotify({title: 'Enter a valid payment amount', tone: 'warning'});
       return;
     }
+    setIsBusy(true);
     try {
-      operationsStore.recordPayment({
-        outletId,
-        orderId: activeOrder.id,
+      const {bill} = await liveApi.recordPayment(activeOrder.id, {
         method: payMethod,
         amount,
-        reference: payReference,
-        actorName: currentUser.name,
+        reference: payReference.trim() || undefined,
       });
       setPayReference('');
-      onMutated();
-      const updatedCalc = calculateOrderBill(activeOrder);
-      setPayAmount(
-        updatedCalc.outstandingBalance > 0 ? updatedCalc.outstandingBalance.toFixed(2) : '',
-      );
+      await refreshOrderQueries();
+      const remaining = Number(bill?.outstandingBalance ?? 0);
+      setPayAmount(remaining > 0 ? remaining.toFixed(2) : '');
       onNotify({
         title: `${formatINR(amount, true)} recorded via ${payMethod}`,
         description:
-          updatedCalc.outstandingBalance === 0
+          remaining === 0
             ? 'Bill fully settled — ready to close order and release table.'
-            : `Remaining balance: ${formatINR(updatedCalc.outstandingBalance, true)}`,
+            : `Remaining balance: ${formatINR(remaining, true)}`,
         tone: 'success',
       });
     } catch (err) {
@@ -331,19 +364,96 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         description: err instanceof Error ? err.message : 'Invalid payment entry.',
         tone: 'error',
       });
+    } finally {
+      setIsBusy(false);
     }
   };
 
-  const handleCloseOrder = () => {
-    if (!activeOrder) return;
+  const handleRazorpayCheckout = async () => {
+    if (!activeOrder || isBusy || (payMethod !== 'UPI' && payMethod !== 'CARD')) return;
+    const amount = Number(payAmount);
+    if (Number.isNaN(amount) || amount <= 0) {
+      onNotify({title: 'Enter a valid payment amount', tone: 'warning'});
+      return;
+    }
+
+    setIsBusy(true);
     try {
-      const closed = operationsStore.closeOrder({
-        outletId,
-        orderId: activeOrder.id,
+      const gw = await liveApi.createRazorpayOrder(activeOrder.id, {
+        method: payMethod,
+        amount,
       });
+
+      if (!window.Razorpay) {
+        onNotify({
+          title: 'Razorpay Checkout unavailable',
+          description: 'Use manual payment slip recording or ensure checkout.js loaded.',
+          tone: 'warning',
+        });
+        return;
+      }
+
+      const rzp = new window.Razorpay({
+        key: gw.keyId,
+        amount: gw.amountPaise,
+        currency: gw.currency,
+        name: 'Urban Fork · DineOS',
+        description: `Bill ${gw.billNumber}`,
+        order_id: gw.razorpayOrderId,
+        handler: async (resp: {
+          razorpay_order_id: string;
+          razorpay_payment_id: string;
+          razorpay_signature: string;
+        }) => {
+          try {
+            const verified = await liveApi.verifyRazorpayPayment(activeOrder.id, {
+              razorpayOrderId: resp.razorpay_order_id,
+              razorpayPaymentId: resp.razorpay_payment_id,
+              razorpaySignature: resp.razorpay_signature,
+              method: payMethod,
+            });
+            await refreshOrderQueries();
+            const remaining = Number(verified.bill?.outstandingBalance ?? 0);
+            setPayAmount(remaining > 0 ? remaining.toFixed(2) : '');
+            onNotify({
+              title: `${formatINR(amount, true)} paid via Razorpay (${payMethod})`,
+              description:
+                remaining === 0
+                  ? 'Bill settled in full — ready to close order.'
+                  : `Remaining balance: ${formatINR(remaining, true)}`,
+              tone: 'success',
+            });
+          } catch (verifyErr) {
+            onNotify({
+              title: 'Payment verification failed',
+              description: verifyErr instanceof Error ? verifyErr.message : 'Verification error.',
+              tone: 'error',
+            });
+          }
+        },
+        theme: {color: '#E85D35'},
+      });
+
+      rzp.open();
+    } catch (err) {
+      onNotify({
+        title: 'Could not start Razorpay checkout',
+        description: err instanceof Error ? err.message : 'Gateway initialization failed.',
+        tone: 'error',
+      });
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleCloseOrder = async () => {
+    if (!activeOrder || isBusy) return;
+    setIsBusy(true);
+    try {
+      const closed = await liveApi.closeOrder(activeOrder.id);
       setIsBillingModalOpen(false);
       setSelectedOrderId(null);
-      onMutated();
+      await refreshOrderQueries();
       onNotify({
         title: `${closed.orderNumber} closed`,
         description: closed.tableNumber
@@ -357,22 +467,32 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         description: err instanceof Error ? err.message : 'Closure prerequisites not met.',
         tone: 'error',
       });
+    } finally {
+      setIsBusy(false);
     }
   };
 
-  const handleQuickTakeaway = () => {
-    const created = operationsStore.createTakeawayOrder({
-      outletId,
-      customerLabel: 'Counter Walk-in',
-      serverName: currentUser.name,
-    });
-    setSelectedOrderId(created.id);
-    onMutated();
-    onNotify({
-      title: `${created.orderNumber} started`,
-      description: 'Add items and send directly to kitchen (no table occupied).',
-      tone: 'success',
-    });
+  const handleQuickTakeaway = async () => {
+    try {
+      const created = await liveApi.createTakeawayOrder({
+        outletId,
+        customerLabel: 'Counter Walk-in',
+      });
+      await ordersQuery.refetch();
+      setSelectedOrderId(created.id);
+      onMutated();
+      onNotify({
+        title: `${created.orderNumber} started`,
+        description: 'Add items and send directly to kitchen (no table occupied).',
+        tone: 'success',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Could not create takeaway',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        tone: 'error',
+      });
+    }
   };
 
   return (
@@ -495,7 +615,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
               const catDiscountApplies =
                 cat.discountPercent > 0 &&
                 cat.isActive &&
-                doesDiscountScopeMatchOutlet(cat.discountScope, outletId);
+                scopeAppliesToOutlet(cat.discountScope, outletId);
               return (
                 <button
                   key={cat.id}
@@ -527,17 +647,20 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         <div className="min-h-0 flex-1 overflow-y-auto bg-[#F5F6F8]/50 p-2.5 lg:p-3 dine-scroll">
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3 xl:grid-cols-4">
             {menuItems.map((item) => {
-              const check = operationsStore.isMenuItemOrderableInOutlet(item.id, outletId);
-              const pricing = operationsStore.getEffectiveItemPricing(item.id, outletId);
+              const cat = categories.find((c) => c.id === item.categoryId);
+              const isOrderable = Boolean(
+                item.isActive && (cat?.isActive ?? true) && item.outletAvailability[outletId] !== false,
+              );
+              const pricing = resolveEffectiveItemPricing(item, categories, outletId);
 
               return (
                 <button
                   key={item.id}
                   type="button"
-                  disabled={!check.ok || !activeOrder || activeOrder.billFrozen}
+                  disabled={!isOrderable || !activeOrder || activeOrder.billFrozen}
                   onClick={() => handleAddItem(item.id)}
                   className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
-                    check.ok
+                    isOrderable
                       ? 'border-[#E5E7EB] bg-white hover:border-[#E85D35] active:scale-[0.97] active:bg-[#FFF4F0]'
                       : 'cursor-not-allowed border-[#E5E7EB] bg-[#F5F6F8] opacity-60'
                   }`}
@@ -546,15 +669,15 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                     <DishImage
                       src={item.imageUrl}
                       alt={item.name}
-                      disabled={!check.ok}
+                      disabled={!isOrderable}
                       className="h-full w-full"
                     />
-                    {!check.ok && (
+                    {!isOrderable && (
                       <span className="absolute right-1.5 top-1.5 rounded bg-[#202124]/85 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                         Out
                       </span>
                     )}
-                    {check.ok && pricing.discountPercent > 0 && (
+                    {isOrderable && pricing.discountPercent > 0 && (
                       <span className="absolute left-1.5 top-1.5 rounded bg-[#E85D35] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
                         -{pricing.discountPercent}%
                       </span>
@@ -592,7 +715,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                         )}
                       </div>
 
-                      {check.ok && (
+                      {isOrderable && (
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#FFF4F0] text-[#E85D35] transition-colors group-hover:bg-[#E85D35] group-hover:text-white">
                           <Plus className="h-4 w-4" />
                         </span>
@@ -1161,13 +1284,26 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                         />
                       </div>
 
-                      <button
-                        type="submit"
-                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#E85D35] text-xs font-semibold text-white hover:bg-[#D44E28]"
-                      >
-                        <CreditCard className="h-4 w-4" />
-                        Record {payMethod} Payment
-                      </button>
+                      <div className="flex flex-col gap-2">
+                        <button
+                          type="submit"
+                          disabled={isBusy}
+                          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#E85D35] text-xs font-semibold text-white hover:bg-[#D44E28] disabled:opacity-60"
+                        >
+                          <CreditCard className="h-4 w-4" />
+                          Record {payMethod} Payment
+                        </button>
+                        {(payMethod === 'UPI' || payMethod === 'CARD') && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={handleRazorpayCheckout}
+                            className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-[#202124] bg-[#202124] text-xs font-semibold text-white hover:bg-[#33353A] disabled:opacity-60"
+                          >
+                            Pay via Razorpay Test ({payMethod})
+                          </button>
+                        )}
+                      </div>
                     </form>
                   )}
 

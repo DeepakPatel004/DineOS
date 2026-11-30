@@ -6,7 +6,7 @@ interface ChangeLockPinModalProps {
   isOpen: boolean;
   staff: StaffUser;
   onClose: () => void;
-  onUpdatePin: (currentPin: string, newPin: string) => {ok: boolean; error?: string};
+  onUpdatePin: (currentPin: string, newPin: string) => Promise<{ok: boolean; error?: string}>;
 }
 
 export const ChangeLockPinModal: React.FC<ChangeLockPinModalProps> = ({
@@ -20,6 +20,7 @@ export const ChangeLockPinModal: React.FC<ChangeLockPinModalProps> = ({
   const [confirmPin, setConfirmPin] = useState('');
   const [showPins, setShowPins] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   if (!isOpen) return null;
 
@@ -29,14 +30,15 @@ export const ChangeLockPinModal: React.FC<ChangeLockPinModalProps> = ({
     setConfirmPin('');
     setError(null);
     setShowPins(false);
+    setIsSaving(false);
     onClose();
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (!/^\d{4}$/.test(currentPin)) {
+    if (staff.hasPin && !/^\d{4}$/.test(currentPin)) {
       setError('Enter your current 4-digit lock PIN.');
       return;
     }
@@ -49,12 +51,17 @@ export const ChangeLockPinModal: React.FC<ChangeLockPinModalProps> = ({
       return;
     }
 
-    const res = onUpdatePin(currentPin, newPin);
-    if (!res.ok) {
-      setError(res.error ?? 'Could not update lock PIN.');
-      return;
+    setIsSaving(true);
+    try {
+      const res = await onUpdatePin(currentPin, newPin);
+      if (!res.ok) {
+        setError(res.error ?? 'Could not update lock PIN.');
+        return;
+      }
+      resetAndClose();
+    } finally {
+      setIsSaving(false);
     }
-    resetAndClose();
   };
 
   return (
@@ -137,7 +144,7 @@ export const ChangeLockPinModal: React.FC<ChangeLockPinModalProps> = ({
               type={showPins ? 'text' : 'password'}
               inputMode="numeric"
               maxLength={4}
-              required
+              required={Boolean(staff.hasPin)}
               value={currentPin}
               onChange={(e) => {
                 setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, 4));
@@ -208,8 +215,10 @@ export const ChangeLockPinModal: React.FC<ChangeLockPinModalProps> = ({
           </button>
           <button
             type="submit"
-            className="min-h-[44px] rounded-xl bg-[#E85D35] px-5 text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98]"
+            disabled={isSaving}
+            className="min-h-[44px] rounded-xl bg-[#E85D35] px-5 text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98] disabled:opacity-60"
           >
+            {isSaving ? 'Saving...' : 'Save Lock PIN'}
             Update PIN
           </button>
         </div>

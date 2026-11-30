@@ -16,7 +16,8 @@ interface AppShellProps {
   staff: StaffUser;
   notifications: FloorNotification[];
   onNotificationSelect: (notification: FloorNotification) => void;
-  onUpdateLockPin: (currentPin: string, newPin: string) => {ok: boolean; error?: string};
+  onVerifyLockPin: (pin: string) => Promise<{ok: boolean; error?: string}>;
+  onUpdateLockPin: (currentPin: string, newPin: string) => Promise<{ok: boolean; error?: string}>;
   onLogout: () => void;
   children: React.ReactNode;
 }
@@ -30,6 +31,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   staff,
   notifications,
   onNotificationSelect,
+  onVerifyLockPin,
   onUpdateLockPin,
   onLogout,
   children,
@@ -89,7 +91,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           <LockScreenModal
             isOpen={isLocked}
             staff={staff}
-            outletName={selectedOutlet?.name ?? 'Chandigarh'}
+            outletName={selectedOutlet?.name ?? 'Outlet'}
+            onVerifyPin={onVerifyLockPin}
             onUnlock={() => setIsLocked(false)}
             onLogout={onLogout}
           />

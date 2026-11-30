@@ -10,6 +10,7 @@ import {
   hashRequestPayload,
 } from '../../common/idempotency/idempotency.js';
 import { roundHalfUp2, toDecimal, toMoneyNumber } from '../../common/money/money.js';
+import { resolveEffectiveMenuPricing } from '../../common/money/menuPricing.js';
 
 function getCurrentIstYear() {
   return new Intl.DateTimeFormat('en-CA', {
@@ -249,12 +250,20 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
                 'Menu item is inactive or unavailable in this outlet.'
               );
             }
+            const pricing = resolveEffectiveMenuPricing({
+              basePrice: menuItem.base_price,
+              itemDiscountPercent: menuItem.item_discount_percent,
+              itemDiscountScope: menuItem.item_discount_scope,
+              categoryDiscountPercent: menuItem.category_discount_percent,
+              categoryDiscountScope: menuItem.category_discount_scope,
+              outletId,
+            });
             await ordersRepo.insertOrderLine(client, {
               orderId,
               outletId,
               menuItemId: menuItem.menu_item_id,
               itemName: menuItem.name,
-              unitPrice: menuItem.base_price,
+              unitPrice: pricing.effectivePriceString,
               taxRate: menuItem.tax_rate,
               quantity: item.quantity,
               notes: item.notes,
@@ -311,12 +320,21 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           );
         }
 
+        const pricing = resolveEffectiveMenuPricing({
+          basePrice: menuItem.base_price,
+          itemDiscountPercent: menuItem.item_discount_percent,
+          itemDiscountScope: menuItem.item_discount_scope,
+          categoryDiscountPercent: menuItem.category_discount_percent,
+          categoryDiscountScope: menuItem.category_discount_scope,
+          outletId: order.outlet_id,
+        });
+
         await ordersRepo.insertOrderLine(client, {
           orderId,
           outletId: order.outlet_id,
           menuItemId: menuItem.menu_item_id,
           itemName: menuItem.name,
-          unitPrice: menuItem.base_price,
+          unitPrice: pricing.effectivePriceString,
           taxRate: menuItem.tax_rate,
           quantity: input.quantity,
           notes: input.notes,

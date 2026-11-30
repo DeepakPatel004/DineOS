@@ -182,5 +182,46 @@ export function createTablesRepo(dbPool) {
         [brandId, outletId, actorUserId, action, entityType, entityId, JSON.stringify(metadata)]
       );
     },
+
+    async hasTableOrderHistory(client, tableId) {
+      const { rows } = await client.query(
+        'SELECT EXISTS (SELECT 1 FROM orders WHERE table_id = $1) AS used',
+        [tableId]
+      );
+      return rows[0].used;
+    },
+
+    async deleteTableHard(client, tableId) {
+      await client.query('DELETE FROM dining_table WHERE id = $1', [tableId]);
+    },
+
+    async listOutletTablesRaw(client, outletId) {
+      const { rows } = await client.query(
+        `SELECT
+           dt.id, dt.floor_name, dt.table_number, dt.is_active,
+           EXISTS (
+             SELECT 1 FROM orders ord
+             WHERE ord.table_id = dt.id
+               AND ord.order_type = 'DINE_IN'
+               AND ord.status IN ('DRAFT', 'ACTIVE', 'READY_FOR_BILLING')
+           ) AS has_open_order,
+           EXISTS (SELECT 1 FROM orders ord WHERE ord.table_id = dt.id) AS has_history
+         FROM dining_table dt
+         WHERE dt.outlet_id = $1 AND dt.is_active = TRUE
+         FOR UPDATE OF dt`,
+        [outletId]
+      );
+      return rows;
+    },
+
+    async renameFloorTables(client, outletId, tableIds, newFloorName) {
+      if (!tableIds || tableIds.length === 0) return;
+      await client.query(
+        `UPDATE dining_table
+         SET floor_name = $2, updated_at = NOW()
+         WHERE outlet_id = $1 AND id = ANY($3::uuid[])`,
+        [outletId, newFloorName, tableIds]
+      );
+    },
   };
 }

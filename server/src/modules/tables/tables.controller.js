@@ -65,5 +65,44 @@ export function createTablesController(tablesService) {
         return next(err);
       }
     },
+
+    async deleteTable(req, res, next) {
+      try {
+        const result = await tablesService.deleteTable({
+          actor: req.user,
+          tableId: req.params.tableId,
+        });
+        return sendSuccess(res, result);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async renameFloor(req, res, next) {
+      try {
+        const floor = await tablesService.renameFloor({
+          actor: req.user,
+          outletId: req.outletId,
+          floorId: req.params.floorId,
+          newName: req.body.name,
+        });
+        return sendSuccess(res, floor);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async deleteFloor(req, res, next) {
+      try {
+        const result = await tablesService.deleteFloor({
+          actor: req.user,
+          outletId: req.outletId,
+          floorId: req.params.floorId,
+        });
+        return sendSuccess(res, result);
+      } catch (err) {
+        return next(err);
+      }
+    },
   };
 }

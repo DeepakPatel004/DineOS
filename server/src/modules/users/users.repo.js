@@ -120,6 +120,22 @@ export function createUsersRepo(dbPool) {
       }
     },
 
+    async hasUserReferences(client, userId) {
+      const { rows } = await client.query(
+        `SELECT EXISTS (SELECT 1 FROM orders WHERE created_by = $1)
+             OR EXISTS (SELECT 1 FROM inventory_movement WHERE created_by = $1)
+             OR EXISTS (SELECT 1 FROM payment WHERE recorded_by = $1)
+             OR EXISTS (SELECT 1 FROM audit_log WHERE actor_user_id = $1) AS used`,
+        [userId]
+      );
+      return rows[0].used;
+    },
+
+    async deleteUserHard(client, userId, brandId) {
+      await client.query('DELETE FROM user_outlet WHERE user_id = $1', [userId]);
+      await client.query('DELETE FROM app_user WHERE id = $1 AND brand_id = $2', [userId, brandId]);
+    },
+
     async writeAuditLog(client, { brandId, outletId = null, actorUserId, action, entityType, entityId = null, metadata = {} }) {
       await client.query(
         `INSERT INTO audit_log (brand_id, outlet_id, actor_user_id, action, entity_type, entity_id, metadata)

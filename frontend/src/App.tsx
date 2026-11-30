@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useMemo, useState} from 'react';
-import {QueryClient, QueryClientProvider, useQueryClient} from '@tanstack/react-query';
+import {QueryClient, QueryClientProvider, useQuery, useQueryClient} from '@tanstack/react-query';
 import {ToastContainer} from './components/ui/StateViews';
 import {LoginScreen} from './features/auth/components/LoginScreen';
 import {DashboardScreen} from './features/dashboard/components/DashboardScreen';
@@ -14,7 +14,6 @@ import {
   useStartOrderMutation,
 } from './features/floor/hooks/useFloorData';
 import type {
-  DataSourceMode,
   FloorNotification,
   FloorTable,
   NavSection,
@@ -25,7 +24,7 @@ import type {
 import {InventoryScreen} from './features/inventory/components/InventoryScreen';
 import {KitchenKdsScreen} from './features/kitchen/components/KitchenKdsScreen';
 import {MenuAdminScreen} from './features/menu/components/MenuAdminScreen';
-import {operationsStore} from './features/operations/services/operations.store';
+import {liveApi} from './features/operations/services/live-api';
 import {ROLE_PERMISSIONS, type StaffUser} from './features/operations/types/operations.types';
 import {OrdersPosScreen} from './features/orders/components/OrdersPosScreen';
 import {useToast} from './hooks/useToast';
@@ -41,23 +40,19 @@ const queryClient = new QueryClient({
   },
 });
 
-const INITIAL_DATA_MODE: DataSourceMode =
-  (import.meta.env.VITE_DEFAULT_DATA_MODE as string | undefined) === 'live' && apiClient.isConfigured()
-    ? 'live'
-    : 'demo';
-
 function DineOSWorkspace() {
   const qc = useQueryClient();
   const {toasts, showToast, dismissToast} = useToast();
 
   const [storeRevision, setStoreRevision] = useState(0);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [currentUserId, setCurrentUserId] = useState<string>('user-admin-1');
+  const [isCheckingSession, setIsCheckingSession] = useState<boolean>(() =>
+    Boolean(apiClient.getAuthToken()),
+  );
+  const [currentUser, setCurrentUser] = useState<StaffUser | null>(null);
   const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
-  const [dataSourceMode, setDataSourceMode] = useState<DataSourceMode>(INITIAL_DATA_MODE);
   const [statePreview, setStatePreview] = useState<StatePreviewOverride>('none');
 
-  const [selectedOutletId, setSelectedOutletId] = useState<string>('outlet-chd');
+  const [selectedOutletId, setSelectedOutletId] = useState<string>('');
   const [selectedFloorId, setSelectedFloorId] = useState<string>('');
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [focusedOrderId, setFocusedOrderId] = useState<string | null>(null);
@@ -68,28 +63,91 @@ function DineOSWorkspace() {
     void qc.invalidateQueries();
   }, [qc]);
 
-  const staffList = useMemo<StaffUser[]>(
-    () => [...operationsStore.staff],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [storeRevision],
+  const routeUserIntoWorkspace = useCallback(
+    (nextUser: StaffUser, preferredOutletIds?: string[]) => {
+      const nextPerms = ROLE_PERMISSIONS[nextUser.role];
+      setCurrentUser(nextUser);
+      setSelectedTableId(null);
+      setFocusedOrderId(null);
+
+      const candidateOutlets =
+        preferredOutletIds && preferredOutletIds.length > 0
+          ? preferredOutletIds
+          : nextUser.accessibleOutletIds && nextUser.accessibleOutletIds.length > 0
+            ? nextUser.accessibleOutletIds
+            : nextUser.assignedOutletIds;
+
+      setSelectedOutletId((prev) =>
+        prev && candidateOutlets.includes(prev) ? prev : (candidateOutlets[0] ?? ''),
+      );
+      setSelectedFloorId('');
+      setActiveNav(nextPerms.defaultNav);
+    },
+    [],
   );
 
-  const currentUser = useMemo<StaffUser>(
-    () => staffList.find((u) => u.id === currentUserId) ?? staffList[0],
-    [staffList, currentUserId],
-  );
+  // Restore session from stored JWT cleanly on mount
+  useEffect(() => {
+    let cancelled = false;
 
-  const permissions = ROLE_PERMISSIONS[currentUser.role];
+    apiClient.setOnUnauthorized(() => {
+      if (cancelled) return;
+      setCurrentUser(null);
+      setSelectedOutletId('');
+      setSelectedFloorId('');
+      setSelectedTableId(null);
+      setFocusedOrderId(null);
+      qc.clear();
+    });
 
-  // Queries
-  const outletsQuery = useOutlets(dataSourceMode);
+    const token = apiClient.getAuthToken();
+    if (!token) {
+      setIsCheckingSession(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    liveApi
+      .me()
+      .then(({user, outlets}) => {
+        if (cancelled) return;
+        routeUserIntoWorkspace(
+          user,
+          outlets.map((o) => o.id),
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        apiClient.setAuthToken(null);
+        setCurrentUser(null);
+      })
+      .finally(() => {
+        if (!cancelled) setIsCheckingSession(false);
+      });
+
+    return () => {
+      cancelled = true;
+      apiClient.setOnUnauthorized(null);
+    };
+  }, [qc, routeUserIntoWorkspace]);
+
+  const permissions = currentUser ? ROLE_PERMISSIONS[currentUser.role] : ROLE_PERMISSIONS.OUTLET_STAFF;
+
+  // Outlets Query (fetched once authenticated)
+  const outletsQuery = useOutlets(Boolean(currentUser));
   const allOutlets = outletsQuery.data ?? [];
 
-  // Scope visible outlets strictly to assignedOutletIds for non-admin staff
   const accessibleOutlets = useMemo(() => {
+    if (!currentUser) return [];
     if (permissions.canSwitchOutlet) return allOutlets;
-    return allOutlets.filter((o) => currentUser.assignedOutletIds.includes(o.id));
-  }, [allOutlets, currentUser.assignedOutletIds, permissions.canSwitchOutlet]);
+    const allowed = new Set(
+      currentUser.accessibleOutletIds?.length
+        ? currentUser.accessibleOutletIds
+        : currentUser.assignedOutletIds,
+    );
+    return allOutlets.filter((o) => allowed.has(o.id));
+  }, [allOutlets, currentUser, permissions.canSwitchOutlet]);
 
   const activeOutlet = useMemo(
     () =>
@@ -100,7 +158,6 @@ function DineOSWorkspace() {
     [accessibleOutlets, allOutlets, selectedOutletId],
   );
 
-  // Sync outlet ID when outlets or role change
   useEffect(() => {
     if (
       accessibleOutlets.length > 0 &&
@@ -112,12 +169,11 @@ function DineOSWorkspace() {
     }
   }, [accessibleOutlets, selectedOutletId]);
 
-  const effectiveOutletId = activeOutlet?.id ?? (dataSourceMode === 'demo' ? selectedOutletId : '');
+  const effectiveOutletId = activeOutlet?.id ?? '';
 
-  const floorsQuery = useFloors(effectiveOutletId, dataSourceMode);
+  const floorsQuery = useFloors(effectiveOutletId);
   const floors = floorsQuery.data ?? [];
 
-  // Keep selected floor valid for active outlet
   useEffect(() => {
     if (floors.length > 0 && !floors.some((f) => f.id === selectedFloorId)) {
       setSelectedFloorId(floors[0].id);
@@ -127,15 +183,118 @@ function DineOSWorkspace() {
   const effectiveFloorId =
     floors.find((f) => f.id === selectedFloorId)?.id ?? floors[0]?.id ?? '';
 
-  const tablesQuery = useFloorTables(effectiveOutletId, effectiveFloorId, dataSourceMode);
-  const notificationsQuery = useFloorNotifications(effectiveOutletId, dataSourceMode);
+  const tablesQuery = useFloorTables(effectiveOutletId, effectiveFloorId);
+  const notificationsQuery = useFloorNotifications(effectiveOutletId);
 
-  // Mutations
-  const startOrderMutation = useStartOrderMutation(dataSourceMode);
-  const requestBillMutation = useRequestBillMutation(dataSourceMode);
-  const createTakeawayMutation = useCreateTakeawayMutation(dataSourceMode);
+  // Role-specific live notification sources
+  const adminLowStockQuery = useQuery({
+    queryKey: ['admin-notifications', effectiveOutletId],
+    queryFn: async () => {
+      const rows = await apiClient.get<any[]>('/api/inventory/low-stock');
+      return rows.map((r) => ({
+        id: `notif-low-${r.outletId}-${r.ingredientId}`,
+        title: `${r.ingredientName} low in ${r.outletName}`,
+        detail: `${r.balance} ${r.baseUnit} left (threshold ${r.lowStockThreshold} ${r.baseUnit})`,
+        timeAgo: 'Low Stock',
+        category: 'inventory' as const,
+        outletId: r.outletId,
+      }));
+    },
+    enabled: Boolean(currentUser && currentUser.role === 'BRAND_ADMIN'),
+    staleTime: 20_000,
+  });
+
+  const kitchenTicketsNotifQuery = useQuery({
+    queryKey: ['kitchen-notifications', effectiveOutletId],
+    queryFn: async () => {
+      const tickets = await liveApi.listKitchenTickets(effectiveOutletId);
+      return liveApi.buildKitchenNotifications(tickets);
+    },
+    enabled: Boolean(currentUser && currentUser.role === 'KITCHEN_STAFF' && effectiveOutletId),
+    staleTime: 10_000,
+    refetchInterval: 10_000,
+  });
+
+  // Floor Mutations
+  const startOrderMutation = useStartOrderMutation();
+  const requestBillMutation = useRequestBillMutation();
+  const createTakeawayMutation = useCreateTakeawayMutation();
+
+  const handleAuthenticate = async (email: string, password: string) => {
+    try {
+      const {user, outlets} = await liveApi.login(email, password);
+      qc.clear();
+      routeUserIntoWorkspace(
+        user,
+        outlets.map((o) => o.id),
+      );
+      showToast({
+        title: `Signed in as ${user.name}`,
+        description: user.roleLabel,
+        tone: 'info',
+      });
+      return {ok: true};
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Invalid email or password.',
+      };
+    }
+  };
+
+  const handleVerifyLockPin = async (pin: string) => {
+    try {
+      const res = await liveApi.verifyPin(pin);
+      return {ok: Boolean(res.verified)};
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Incorrect lock PIN.',
+      };
+    }
+  };
+
+  const handleUpdateLockPin = async (currentPin: string, newPin: string) => {
+    try {
+      const res = await liveApi.updateLockPin({
+        currentPin: currentPin || undefined,
+        newPin,
+      });
+      setCurrentUser((prev) =>
+        prev ? {...prev, hasPin: res.hasPin, pinChangedByUser: true} : prev,
+      );
+      showToast({
+        title: 'Lock PIN updated',
+        description: 'Use your new 4-digit PIN next time you lock the screen.',
+        tone: 'success',
+      });
+      return {ok: true};
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not update lock PIN.',
+      };
+    }
+  };
+
+  const handleLogout = async () => {
+    await liveApi.logout();
+    qc.clear();
+    setCurrentUser(null);
+    setSelectedOutletId('');
+    setSelectedFloorId('');
+    setSelectedTableId(null);
+    setFocusedOrderId(null);
+    setRecentTakeaways([]);
+    showToast({
+      title: 'Signed out',
+      description: 'Sign in to open a workspace.',
+      tone: 'info',
+    });
+  };
 
   const handleSelectNav = (nav: NavSection) => {
+    if (!currentUser) return;
     if (!permissions.allowedNav.includes(nav)) {
       showToast({
         title: 'Access restricted',
@@ -151,6 +310,7 @@ function DineOSWorkspace() {
   };
 
   const handleSelectOutlet = (outletId: string) => {
+    if (!currentUser) return;
     if (!permissions.canSwitchOutlet) {
       showToast({
         title: 'Outlet access locked',
@@ -166,97 +326,16 @@ function DineOSWorkspace() {
     const chosen = allOutlets.find((o) => o.id === outletId);
     if (chosen) {
       showToast({
-        title: `Switched to ${chosen.city}`,
-        description: `${chosen.brandName} · ${chosen.name}`,
+        title: `Switched to ${chosen.name}`,
+        description: `${chosen.brandName} · ${chosen.city}`,
         tone: 'info',
       });
     }
   };
 
-  const routeUserIntoWorkspace = (nextUser: StaffUser, forceDefaultNav: boolean) => {
-    const nextPerms = ROLE_PERMISSIONS[nextUser.role];
-    const roleChanged = nextUser.role !== currentUser.role;
-
-    setCurrentUserId(nextUser.id);
-    setSelectedTableId(null);
-    setFocusedOrderId(null);
-
-    // Enforce strict outlet boundary on login / role switch
-    if (!nextUser.assignedOutletIds.includes(selectedOutletId)) {
-      setSelectedOutletId(nextUser.assignedOutletIds[0] ?? 'outlet-chd');
-      setSelectedFloorId('');
-    }
-
-    // Route directly to the role's primary workspace screen on login or role switch
-    if (forceDefaultNav || roleChanged || !nextPerms.allowedNav.includes(activeNav)) {
-      setActiveNav(nextPerms.defaultNav);
-    }
-
-    showToast({
-      title: `Signed in as ${nextUser.name}`,
-      description: nextUser.roleLabel,
-      tone: 'info',
-    });
-  };
-
-  const handleAuthenticate = (email: string, password: string) => {
-    const result = operationsStore.authenticate(email, password);
-    if (!result.ok || !result.user) {
-      return {ok: false, error: result.error};
-    }
-    routeUserIntoWorkspace(result.user, true);
-    setIsAuthenticated(true);
-    return {ok: true};
-  };
-
-  const handleQuickSignIn = (userId: string) => {
-    const nextUser = operationsStore.staff.find((u) => u.id === userId && u.isActive);
-    if (!nextUser) return;
-    routeUserIntoWorkspace(nextUser, true);
-    setIsAuthenticated(true);
-  };
-
-  const handleUpdateLockPin = (currentPin: string, newPin: string) => {
-    try {
-      operationsStore.updateStaffLockPin({
-        userId: currentUser.id,
-        currentPin,
-        newPin,
-      });
-      handleStoreMutated();
-      showToast({
-        title: 'Lock PIN updated',
-        description: 'Use your new 4-digit PIN next time you lock the screen.',
-        tone: 'success',
-      });
-      return {ok: true};
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : 'Could not update lock PIN.',
-      };
-    }
-  };
-
-  const handleLogout = () => {
-    setIsAuthenticated(false);
-    setSelectedTableId(null);
-    setFocusedOrderId(null);
-    showToast({
-      title: 'Signed out',
-      description: 'Sign in to open a workspace.',
-      tone: 'info',
-    });
-  };
-
-  const handleChangeDataSourceMode = (mode: DataSourceMode) => {
-    setDataSourceMode(mode);
-    setStatePreview('none');
-    setSelectedTableId(null);
-  };
-
   const handleStartOrder = (payload: {tableId: string; guestCount: number; notes?: string}) => {
     if (!effectiveOutletId || !permissions.canOperatePos) return;
+    const tableNum = (tablesQuery.data ?? []).find((t) => t.id === payload.tableId)?.tableNumber ?? 'Table';
     startOrderMutation.mutate(
       {
         outletId: effectiveOutletId,
@@ -265,11 +344,11 @@ function DineOSWorkspace() {
         notes: payload.notes,
       },
       {
-        onSuccess: (updatedTable) => {
+        onSuccess: () => {
           handleStoreMutated();
           showToast({
-            title: `Table ${updatedTable.tableNumber} opened`,
-            description: `${updatedTable.activeOrder?.orderNumber ?? 'Draft order'} · ${payload.guestCount} ${payload.guestCount === 1 ? 'guest' : 'guests'} seated`,
+            title: `${tableNum} opened`,
+            description: `${payload.guestCount} ${payload.guestCount === 1 ? 'guest' : 'guests'} seated`,
             tone: 'success',
           });
         },
@@ -286,6 +365,7 @@ function DineOSWorkspace() {
 
   const handleRequestBill = (payload: {tableId: string; orderId: string}) => {
     if (!effectiveOutletId || !permissions.canOperatePos) return;
+    const tableNum = (tablesQuery.data ?? []).find((t) => t.id === payload.tableId)?.tableNumber ?? 'Table';
     requestBillMutation.mutate(
       {
         outletId: effectiveOutletId,
@@ -293,11 +373,11 @@ function DineOSWorkspace() {
         orderId: payload.orderId,
       },
       {
-        onSuccess: (updatedTable) => {
+        onSuccess: () => {
           handleStoreMutated();
           showToast({
-            title: `Bill requested for ${updatedTable.tableNumber}`,
-            description: `${updatedTable.activeOrder?.orderNumber ?? 'Order'} moved to Billing Pending.`,
+            title: `Bill generated for ${tableNum}`,
+            description: 'Table moved to Billing Pending.',
             tone: 'warning',
           });
         },
@@ -367,24 +447,21 @@ function DineOSWorkspace() {
     }
     if (permissions.canOperatePos && permissions.allowedNav.includes('floor')) {
       setActiveNav('floor');
-      if (notice.floorId) {
-        setSelectedFloorId(notice.floorId);
-      }
-      if (notice.tableId) {
-        setSelectedTableId(notice.tableId);
-      }
+      if (notice.floorId) setSelectedFloorId(notice.floorId);
+      if (notice.tableId) setSelectedTableId(notice.tableId);
     } else if (permissions.canOperateKds && permissions.allowedNav.includes('kitchen')) {
       setActiveNav('kitchen');
     }
   };
 
-  const handleContinueOrder = (table: FloorTable, _intent: 'view' | 'add') => {
+  const handleContinueOrder = (table: FloorTable) => {
     if (!permissions.canOperatePos) return;
     setFocusedOrderId(table.activeOrder?.id ?? null);
     setActiveNav('orders');
   };
 
-  const handleUpdateTableLayout = (payload: {
+  // --- ADMIN FLOOR & TABLE LAYOUT LIVE MUTATIONS ---
+  const handleUpdateTableLayout = async (payload: {
     tableId: string;
     tableNumber: string;
     capacity: number;
@@ -392,11 +469,9 @@ function DineOSWorkspace() {
   }) => {
     if (!effectiveOutletId || !permissions.canManageTables) return;
     try {
-      const updated = operationsStore.updateTableCapacity({
-        outletId: effectiveOutletId,
-        tableId: payload.tableId,
+      const updated = await liveApi.updateTable(payload.tableId, {
         tableNumber: payload.tableNumber,
-        capacity: payload.capacity,
+        seatingCapacity: payload.capacity,
         shape: payload.shape,
       });
       handleStoreMutated();
@@ -414,17 +489,16 @@ function DineOSWorkspace() {
     }
   };
 
-  const handleMoveTablePosition = (payload: {tableId: string; x: number; y: number}) => {
+  const handleMoveTablePosition = async (payload: {tableId: string; x: number; y: number}) => {
     if (!effectiveOutletId || !permissions.canManageTables) return;
     try {
-      operationsStore.moveTablePosition({
-        outletId: effectiveOutletId,
-        tableId: payload.tableId,
-        x: payload.x,
-        y: payload.y,
+      await liveApi.updateTable(payload.tableId, {
+        posX: payload.x,
+        posY: payload.y,
       });
       handleStoreMutated();
     } catch (err) {
+      void tablesQuery.refetch();
       showToast({
         title: 'Could not move table',
         description: err instanceof Error ? err.message : 'Unable to save table position.',
@@ -433,18 +507,52 @@ function DineOSWorkspace() {
     }
   };
 
-  const handleSetFloorTableCount = (payload: {floorId: string; targetCount: number}) => {
+  const handleSetFloorTableCount = async (payload: {floorId: string; targetCount: number}) => {
     if (!effectiveOutletId || !permissions.canManageTables) return;
+    const floor = floors.find((f) => f.id === payload.floorId);
+    const floorName = floor?.name ?? 'Main Dining';
+    const currentTables = tablesQuery.data ?? [];
+    const currentCount = currentTables.length;
+    if (payload.targetCount === currentCount || payload.targetCount < 1) return;
+
     try {
-      const nextCount = operationsStore.adjustFloorTableCount({
-        outletId: effectiveOutletId,
-        floorId: payload.floorId,
-        targetCount: payload.targetCount,
-      });
+      if (payload.targetCount > currentCount) {
+        const allOutletTables = await liveApi.listAllOutletTables(effectiveOutletId);
+        const existingNums = new Set(allOutletTables.map((t) => t.tableNumber.toUpperCase()));
+        let seq = allOutletTables.length + 1;
+        const needed = payload.targetCount - currentCount;
+        for (let i = 0; i < needed; i += 1) {
+          let label = `T${String(seq).padStart(2, '0')}`;
+          while (existingNums.has(label)) {
+            seq += 1;
+            label = `T${String(seq).padStart(2, '0')}`;
+          }
+          existingNums.add(label);
+          await liveApi.createTable(effectiveOutletId, {
+            tableNumber: label,
+            floorName,
+            seatingCapacity: 4,
+            shape: 'square',
+          });
+        }
+      } else {
+        const toRemoveCount = currentCount - payload.targetCount;
+        const removable = [...currentTables]
+          .reverse()
+          .filter((t) => t.derivedStatus === 'AVAILABLE')
+          .slice(0, toRemoveCount);
+        if (removable.length < toRemoveCount) {
+          throw new Error('Cannot remove occupied tables. Wait until orders are closed.');
+        }
+        for (const tbl of removable) {
+          await liveApi.deleteTable(tbl.id);
+        }
+      }
+
       handleStoreMutated();
       setSelectedTableId(null);
       showToast({
-        title: `Floor updated to ${nextCount} tables`,
+        title: `Floor updated to ${payload.targetCount} tables`,
         description: 'Table layout and total seating capacity saved.',
         tone: 'success',
       });
@@ -457,19 +565,19 @@ function DineOSWorkspace() {
     }
   };
 
-  const handleAddTableToFloor = (payload: {
+  const handleAddTableToFloor = async (payload: {
     floorId: string;
     tableNumber: string;
     capacity: number;
     shape: TableShape;
   }) => {
     if (!effectiveOutletId || !permissions.canManageTables) return;
+    const floorName = floors.find((f) => f.id === payload.floorId)?.name ?? 'Main Dining';
     try {
-      const created = operationsStore.addTableToFloor({
-        outletId: effectiveOutletId,
-        floorId: payload.floorId,
+      const created = await liveApi.createTable(effectiveOutletId, {
         tableNumber: payload.tableNumber,
-        capacity: payload.capacity,
+        floorName,
+        seatingCapacity: payload.capacity,
         shape: payload.shape,
       });
       handleStoreMutated();
@@ -488,10 +596,10 @@ function DineOSWorkspace() {
     }
   };
 
-  const handleRemoveTableFromFloor = (tableId: string) => {
+  const handleRemoveTableFromFloor = async (tableId: string) => {
     if (!effectiveOutletId || !permissions.canManageTables) return;
     try {
-      operationsStore.removeTableFromFloor(effectiveOutletId, tableId);
+      await liveApi.deleteTable(tableId);
       handleStoreMutated();
       setSelectedTableId(null);
       showToast({
@@ -508,21 +616,37 @@ function DineOSWorkspace() {
     }
   };
 
-  const handleAddFloorToOutlet = (payload: {name: string; initialTables: number}) => {
+  const handleAddFloorToOutlet = async (payload: {name: string; initialTables: number}) => {
     if (!effectiveOutletId || !permissions.canManageTables) return;
     try {
-      const created = operationsStore.addFloorToOutlet({
-        outletId: effectiveOutletId,
-        name: payload.name,
-        initialTables: payload.initialTables,
-        actorName: currentUser.name,
-      });
+      const allOutletTables = await liveApi.listAllOutletTables(effectiveOutletId);
+      const existingNums = new Set(allOutletTables.map((t) => t.tableNumber.toUpperCase()));
+      let seq = allOutletTables.length + 1;
+      const count = Math.max(1, payload.initialTables || 2);
+      let firstCreatedFloorId = '';
+
+      for (let i = 0; i < count; i += 1) {
+        let label = `T${String(seq).padStart(2, '0')}`;
+        while (existingNums.has(label)) {
+          seq += 1;
+          label = `T${String(seq).padStart(2, '0')}`;
+        }
+        existingNums.add(label);
+        const created = await liveApi.createTable(effectiveOutletId, {
+          tableNumber: label,
+          floorName: payload.name.trim(),
+          seatingCapacity: 4,
+          shape: 'square',
+        });
+        if (!firstCreatedFloorId) firstCreatedFloorId = created.floorId;
+      }
+
       handleStoreMutated();
-      setSelectedFloorId(created.id);
+      if (firstCreatedFloorId) setSelectedFloorId(firstCreatedFloorId);
       setSelectedTableId(null);
       showToast({
-        title: `Added floor "${created.name}"`,
-        description: `Created with ${payload.initialTables} tables in ${activeOutlet?.name ?? 'outlet'}.`,
+        title: `Added floor "${payload.name.trim()}"`,
+        description: `Created with ${count} tables in ${activeOutlet?.name ?? 'outlet'}.`,
         tone: 'success',
       });
     } catch (err) {
@@ -534,16 +658,12 @@ function DineOSWorkspace() {
     }
   };
 
-  const handleRenameFloor = (payload: {floorId: string; name: string}) => {
+  const handleRenameFloor = async (payload: {floorId: string; name: string}) => {
     if (!effectiveOutletId || !permissions.canManageTables) return;
     try {
-      const updated = operationsStore.renameFloor({
-        outletId: effectiveOutletId,
-        floorId: payload.floorId,
-        name: payload.name,
-        actorName: currentUser.name,
-      });
+      const updated = await liveApi.renameFloor(effectiveOutletId, payload.floorId, payload.name);
       handleStoreMutated();
+      setSelectedFloorId(updated.id);
       showToast({
         title: `Floor renamed to "${updated.name}"`,
         description: 'Updated across layout and staff floor views.',
@@ -558,12 +678,12 @@ function DineOSWorkspace() {
     }
   };
 
-  const handleRemoveFloorFromOutlet = (floorId: string) => {
+  const handleRemoveFloorFromOutlet = async (floorId: string) => {
     if (!effectiveOutletId || !permissions.canManageTables) return;
     try {
-      operationsStore.removeFloorFromOutlet(effectiveOutletId, floorId, currentUser.name);
+      await liveApi.deleteFloor(effectiveOutletId, floorId);
       handleStoreMutated();
-      const remaining = operationsStore.floors.filter((f) => f.outletId === effectiveOutletId);
+      const remaining = floors.filter((f) => f.id !== floorId);
       setSelectedFloorId(remaining[0]?.id ?? '');
       setSelectedTableId(null);
       showToast({
@@ -603,30 +723,38 @@ function DineOSWorkspace() {
     [recentTakeaways, effectiveOutletId],
   );
 
-  // Resolve guaranteed authorized nav section
   const effectiveNav: NavSection = permissions.allowedNav.includes(activeNav)
     ? activeNav
     : permissions.defaultNav;
 
   const roleNotifications = useMemo<FloorNotification[]>(() => {
+    if (!currentUser) return [];
     if (currentUser.role === 'BRAND_ADMIN') {
-      return operationsStore.getAdminNotifications();
+      return adminLowStockQuery.data ?? [];
     }
     if (currentUser.role === 'KITCHEN_STAFF') {
-      return operationsStore.getKitchenNotifications(effectiveOutletId);
+      return kitchenTicketsNotifQuery.data ?? [];
     }
     return notificationsQuery.data ?? [];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser.role, effectiveOutletId, notificationsQuery.data, storeRevision]);
+  }, [
+    currentUser,
+    adminLowStockQuery.data,
+    kitchenTicketsNotifQuery.data,
+    notificationsQuery.data,
+  ]);
 
-  if (!isAuthenticated) {
+  if (isCheckingSession) {
+    return (
+      <div className="flex h-dvh w-full items-center justify-center bg-[#F5F6F8] text-xs font-medium text-[#737780]">
+        Restoring DineOS session...
+      </div>
+    );
+  }
+
+  if (!currentUser) {
     return (
       <>
-        <LoginScreen
-          staffList={staffList}
-          onAuthenticate={handleAuthenticate}
-          onQuickSignIn={handleQuickSignIn}
-        />
+        <LoginScreen onAuthenticate={handleAuthenticate} />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
     );
@@ -643,6 +771,7 @@ function DineOSWorkspace() {
         staff={currentUser}
         notifications={roleNotifications}
         onNotificationSelect={handleNotificationSelect}
+        onVerifyLockPin={handleVerifyLockPin}
         onUpdateLockPin={handleUpdateLockPin}
         onLogout={handleLogout}
       >
@@ -661,8 +790,8 @@ function DineOSWorkspace() {
             onRetry={handleRetryFloor}
             selectedTableId={selectedTableId}
             onSelectTable={setSelectedTableId}
-            dataSourceMode={dataSourceMode}
-            onSwitchToDemoMode={() => handleChangeDataSourceMode('demo')}
+            dataSourceMode="live"
+            onSwitchToDemoMode={() => undefined}
             statePreview={statePreview}
             onClearStatePreview={() => setStatePreview('none')}
             isLayoutAdminMode={permissions.canManageTables && !permissions.canOperatePos}
@@ -685,11 +814,11 @@ function DineOSWorkspace() {
           />
         )}
 
-        {effectiveNav === 'orders' && permissions.canOperatePos && (
+        {effectiveNav === 'orders' && permissions.canOperatePos && effectiveOutletId && (
           <OrdersPosScreen
             key={`${effectiveOutletId}-${focusedOrderId ?? 'default'}`}
-            outletId={effectiveOutletId || 'outlet-chd'}
-            outletName={activeOutlet?.name ?? 'Chandigarh'}
+            outletId={effectiveOutletId}
+            outletName={activeOutlet?.name ?? 'Outlet'}
             currentUser={currentUser}
             initialOrderId={focusedOrderId}
             revision={storeRevision}
@@ -702,10 +831,10 @@ function DineOSWorkspace() {
           />
         )}
 
-        {effectiveNav === 'kitchen' && permissions.canOperateKds && (
+        {effectiveNav === 'kitchen' && permissions.canOperateKds && effectiveOutletId && (
           <KitchenKdsScreen
-            outletId={effectiveOutletId || 'outlet-chd'}
-            outletName={activeOutlet?.name ?? 'Chandigarh'}
+            outletId={effectiveOutletId}
+            outletName={activeOutlet?.name ?? 'Outlet'}
             currentUser={currentUser}
             revision={storeRevision}
             onMutated={handleStoreMutated}
@@ -715,18 +844,18 @@ function DineOSWorkspace() {
 
         {effectiveNav === 'menu' && permissions.canManageMenu && (
           <MenuAdminScreen
-            outlets={allOutlets.length > 0 ? allOutlets : operationsStore.outlets}
-            activeOutletId={effectiveOutletId || 'outlet-chd'}
+            outlets={allOutlets}
+            activeOutletId={effectiveOutletId}
             revision={storeRevision}
             onMutated={handleStoreMutated}
             onNotify={showToast}
           />
         )}
 
-        {effectiveNav === 'inventory' && permissions.canManageInventory && (
+        {effectiveNav === 'inventory' && permissions.canManageInventory && effectiveOutletId && (
           <InventoryScreen
-            outletId={effectiveOutletId || 'outlet-chd'}
-            outletName={activeOutlet?.name ?? 'Chandigarh'}
+            outletId={effectiveOutletId}
+            outletName={activeOutlet?.name ?? 'Outlet'}
             outlets={accessibleOutlets}
             onSelectOutlet={handleSelectOutlet}
             currentUser={currentUser}
@@ -738,8 +867,8 @@ function DineOSWorkspace() {
 
         {effectiveNav === 'dashboard' && permissions.canManageStaff && (
           <DashboardScreen
-            outlets={allOutlets.length > 0 ? allOutlets : operationsStore.outlets}
-            activeOutletId={effectiveOutletId || 'outlet-chd'}
+            outlets={allOutlets}
+            activeOutletId={effectiveOutletId}
             currentUser={currentUser}
             revision={storeRevision}
             onMutated={handleStoreMutated}

@@ -30,11 +30,33 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
   signal?: AbortSignal;
 }
 
+const TOKEN_STORAGE_KEY = 'dineos.auth.token';
 const DEFAULT_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ?? '';
+
+function loadStoredToken(): string | null {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredToken(token: string | null): void {
+  try {
+    if (token) {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted browser contexts
+  }
+}
 
 class ApiClient {
   private baseUrl: string;
-  private authToken: string | null = null;
+  private authToken: string | null = typeof window !== 'undefined' ? loadStoredToken() : null;
+  private onUnauthorized: (() => void) | null = null;
 
   constructor(baseUrl: string) {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
@@ -48,25 +70,26 @@ class ApiClient {
     this.baseUrl = url.trim().replace(/\/+$/, '');
   }
 
+  getAuthToken(): string | null {
+    return this.authToken;
+  }
+
   setAuthToken(token: string | null): void {
     this.authToken = token;
+    if (typeof window !== 'undefined') {
+      saveStoredToken(token);
+    }
+  }
+
+  setOnUnauthorized(handler: (() => void) | null): void {
+    this.onUnauthorized = handler;
   }
 
   isConfigured(): boolean {
-    return this.baseUrl.length > 0;
+    return true;
   }
 
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    if (!this.isConfigured()) {
-      throw new ApiError({
-        message:
-          'Backend API URL is not configured yet. Set VITE_API_BASE_URL or switch to Demo Adapter mode to preview the floor workspace.',
-        status: 0,
-        code: 'BACKEND_NOT_CONFIGURED',
-        isUnconfigured: true,
-      });
-    }
-
     const headers = new Headers(options.headers);
     headers.set('Accept', 'application/json');
 
@@ -83,7 +106,8 @@ class ApiClient {
       headers.set('X-Outlet-Id', options.outletId);
     }
 
-    const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
+    const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+    const url = `${this.baseUrl}${normalizedPath}`;
 
     let response: Response;
     try {
@@ -96,8 +120,8 @@ class ApiClient {
       throw new ApiError({
         message:
           error instanceof Error
-            ? `Unable to reach DineOS backend (${error.message}). Verify the Express server is running at ${this.baseUrl}.`
-            : `Unable to reach DineOS backend at ${this.baseUrl}.`,
+            ? `Unable to reach DineOS backend (${error.message}). Verify the Express server is running.`
+            : 'Unable to reach DineOS backend.',
         status: 0,
         code: 'NETWORK_UNREACHABLE',
         isNetworkError: true,
@@ -106,45 +130,73 @@ class ApiClient {
 
     const contentType = response.headers.get('content-type') ?? '';
     const isJson = contentType.includes('application/json');
-    const payload = isJson ? await response.json().catch(() => null) : await response.text().catch(() => null);
+    const payload = isJson
+      ? await response.json().catch(() => null)
+      : await response.text().catch(() => null);
 
     if (!response.ok) {
+      const errorObj =
+        payload && typeof payload === 'object' && 'error' in payload && payload.error && typeof payload.error === 'object'
+          ? (payload.error as { code?: unknown; message?: unknown; details?: unknown })
+          : null;
+
       const serverMessage =
+        (errorObj && typeof errorObj.message === 'string' ? errorObj.message : null) ??
         (payload && typeof payload === 'object' && 'message' in payload && typeof payload.message === 'string'
           ? payload.message
           : null) ??
-        (response.status === 409
-          ? 'This table was just acquired by another terminal.'
-          : response.status === 404
-            ? 'Requested resource or endpoint was not found on the backend.'
-            : `Backend request failed with status ${response.status}.`);
+        `Request failed with status ${response.status}.`;
 
       const serverCode =
-        payload && typeof payload === 'object' && 'code' in payload && typeof payload.code === 'string'
+        (errorObj && typeof errorObj.code === 'string' ? errorObj.code : null) ??
+        (payload && typeof payload === 'object' && 'code' in payload && typeof payload.code === 'string'
           ? payload.code
-          : `HTTP_${response.status}`;
+          : `HTTP_${response.status}`);
+
+      if (response.status === 401 && !normalizedPath.startsWith('/api/auth/login') && !normalizedPath.startsWith('/api/auth/verify-pin')) {
+        this.setAuthToken(null);
+        this.onUnauthorized?.();
+      }
 
       throw new ApiError({
         message: serverMessage,
         status: response.status,
         code: serverCode,
-        details: payload,
+        details: errorObj?.details ?? payload,
       });
+    }
+
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      'success' in payload &&
+      (payload as { success?: unknown }).success === true &&
+      'data' in payload
+    ) {
+      return (payload as { data: T }).data;
     }
 
     return payload as T;
   }
 
   get<T>(path: string, options?: RequestOptions): Promise<T> {
-    return this.request<T>(path, {...options, method: 'GET'});
+    return this.request<T>(path, { ...options, method: 'GET' });
   }
 
   post<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T> {
-    return this.request<T>(path, {...options, method: 'POST', body});
+    return this.request<T>(path, { ...options, method: 'POST', body });
   }
 
   patch<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T> {
-    return this.request<T>(path, {...options, method: 'PATCH', body});
+    return this.request<T>(path, { ...options, method: 'PATCH', body });
+  }
+
+  put<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T> {
+    return this.request<T>(path, { ...options, method: 'PUT', body });
+  }
+
+  delete<T>(path: string, options?: RequestOptions): Promise<T> {
+    return this.request<T>(path, { ...options, method: 'DELETE' });
   }
 }
 

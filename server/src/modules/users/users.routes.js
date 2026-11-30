@@ -57,6 +57,11 @@ export function createUsersRouter({ env, dbPool }) {
     validate({ params: updateUserParamsSchema, body: updateUserSchema }),
     controller.updateUser
   );
+  router.delete(
+    '/:id',
+    validate({ params: updateUserParamsSchema }),
+    controller.deleteUser
+  );
 
   return router;
 }

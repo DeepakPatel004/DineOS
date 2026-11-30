@@ -1,0 +1,843 @@
+import {apiClient} from '@/src/services/api-client';
+import {generateIdempotencyKey} from '@/src/utils/format';
+import type {
+  ActiveOrderSummary,
+  ArchitecturalFixture,
+  AuditLogEntry,
+  BaseUnit,
+  DashboardMetrics,
+  DiscountScope,
+  FloorNotification,
+  FloorTable,
+  FloorZone,
+  Ingredient,
+  InventoryMovement,
+  KitchenTicket,
+  ManagedOrder,
+  MenuCategory,
+  MenuItem,
+  MovementType,
+  Outlet,
+  PaymentMethod,
+  PaymentRecord,
+  RecipeComponent,
+  StaffUser,
+  TableShape,
+  TakeawayOrderResult,
+  UserRole,
+} from '../types/operations.types';
+
+const ROLE_LABELS: Record<UserRole, string> = {
+  BRAND_ADMIN: 'Brand Admin',
+  OUTLET_STAFF: 'Outlet Staff',
+  KITCHEN_STAFF: 'Kitchen Staff',
+};
+
+const DEFAULT_FLOOR_FIXTURES: ArchitecturalFixture[] = [
+  {id: 'fix-entrance', kind: 'entrance', label: 'MAIN ENTRANCE', x: 560, y: 24, width: 220, height: 34},
+  {id: 'fix-kitchen', kind: 'kitchen-pass', label: 'KITCHEN PASS', x: 1030, y: 24, width: 320, height: 42},
+];
+
+function computeInitials(name: string): string {
+  const clean = (name || '').replace(/\(.*?\)/g, '').trim();
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function mapApiOutlet(raw: any): Outlet {
+  return {
+    id: raw.id,
+    code: raw.code,
+    brandName: raw.brandName ?? 'Urban Fork',
+    name: raw.name,
+    city: raw.address || raw.city || raw.name,
+    currency: 'INR',
+    isActive: raw.isActive ?? true,
+    activeShift: {
+      name: 'All-Day Dining',
+      window: '11:00 – 23:30 IST',
+    },
+  };
+}
+
+export function mapApiUser(raw: any): StaffUser {
+  const role: UserRole = raw.role;
+  const fullName = raw.fullName ?? raw.name ?? raw.email;
+  return {
+    id: raw.id,
+    brandId: raw.brandId,
+    name: fullName,
+    email: raw.email,
+    initials: raw.initials || computeInitials(fullName),
+    role,
+    roleLabel: ROLE_LABELS[role] ?? role,
+    hasPin: Boolean(raw.hasPin),
+    pinChangedByUser: Boolean(raw.pinChangedByUser),
+    assignedOutletIds: Array.isArray(raw.assignedOutletIds) ? raw.assignedOutletIds : [],
+    accessibleOutletIds: Array.isArray(raw.accessibleOutletIds)
+      ? raw.accessibleOutletIds
+      : Array.isArray(raw.assignedOutletIds)
+        ? raw.assignedOutletIds
+        : [],
+    isActive: raw.isActive ?? true,
+  };
+}
+
+export function mapApiFloor(raw: any, outletId: string): FloorZone {
+  return {
+    id: raw.id || raw.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    outletId: raw.outletId || outletId,
+    name: raw.name,
+    code: raw.name
+      .split(/\s+/)
+      .map((w: string) => w[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 3) || 'FLR',
+    description: `${raw.tableCount ?? 0} tables`,
+    canvasWidth: 1400,
+    canvasHeight: 900,
+    fixtures: DEFAULT_FLOOR_FIXTURES,
+  };
+}
+
+export function mapApiTable(raw: any): FloorTable {
+  const activeOrder: ActiveOrderSummary | null = raw.activeOrder
+    ? {
+        id: raw.activeOrder.id,
+        orderNumber: raw.activeOrder.orderNumber,
+        orderType: 'DINE_IN',
+        state: raw.activeOrder.state,
+        guestCount: raw.activeOrder.guestCount ?? 1,
+        openedAt: raw.activeOrder.openedAt,
+        serverName: raw.activeOrder.serverName ?? 'Staff',
+        notes: raw.activeOrder.notes ?? undefined,
+        kotSummary: raw.activeOrder.kotSummary ?? {
+          totalKots: 0,
+          pendingCount: 0,
+          preparingCount: 0,
+          readyCount: 0,
+        },
+        items: (raw.activeOrder.items ?? []).map((it: any) => ({
+          id: it.id,
+          itemId: it.menuItemId ?? it.itemId,
+          nameSnapshot: it.itemNameSnapshot ?? it.nameSnapshot,
+          quantity: it.quantity,
+          unitPriceSnapshot: Number(it.unitPriceSnapshot),
+          taxRateSnapshot: Number(it.taxRateSnapshot),
+          lineTotal: Number(it.lineTotal ?? 0),
+          kotStage: it.kotStage ?? 'NONE',
+          notes: it.notes ?? undefined,
+        })),
+        subtotal: Number(raw.activeOrder.subtotal ?? 0),
+        taxAmount: Number(raw.activeOrder.taxAmount ?? 0),
+        totalAmount: Number(raw.activeOrder.totalAmount ?? 0),
+      }
+    : null;
+
+  return {
+    id: raw.id,
+    outletId: raw.outletId,
+    floorId: raw.floorId,
+    tableNumber: raw.tableNumber,
+    capacity: raw.capacity ?? raw.seatingCapacity ?? 4,
+    shape: (raw.shape ?? 'square') as TableShape,
+    x: Number(raw.posX ?? raw.x ?? 180),
+    y: Number(raw.posY ?? raw.y ?? 180),
+    width: Number(raw.width ?? 108),
+    height: Number(raw.height ?? 98),
+    derivedStatus: raw.derivedStatus ?? 'AVAILABLE',
+    activeOrder,
+  };
+}
+
+export function mapApiOrder(raw: any, payments: PaymentRecord[] = []): ManagedOrder {
+  const discountType: 'NONE' | 'FIXED' | 'PERCENT' =
+    raw.discountType === 'FIXED'
+      ? 'FIXED'
+      : raw.discountType === 'PERCENTAGE' || raw.discountType === 'PERCENT'
+        ? 'PERCENT'
+        : 'NONE';
+
+  return {
+    id: raw.id,
+    orderNumber: raw.orderNumber,
+    outletId: raw.outletId,
+    orderType: raw.orderType,
+    tableId: raw.tableId ?? null,
+    tableNumber: raw.tableNumber ?? undefined,
+    customerLabel: raw.customerLabel ?? undefined,
+    guestCount: raw.guestCount ?? 1,
+    state: raw.state ?? raw.status,
+    openedAt: raw.openedAt,
+    closedAt: raw.closedAt ?? undefined,
+    serverName: raw.serverName ?? 'Staff',
+    notes: raw.notes || undefined,
+    lines: (raw.lines ?? []).map((l: any) => ({
+      id: l.id,
+      itemId: l.menuItemId ?? l.itemId,
+      nameSnapshot: l.itemNameSnapshot ?? l.nameSnapshot,
+      quantity: l.quantity,
+      submittedQuantity: l.submittedQuantity ?? 0,
+      cancelledQuantity: l.cancelledQuantity ?? 0,
+      unitPriceSnapshot: Number(l.unitPriceSnapshot),
+      taxRateSnapshot: Number(l.taxRateSnapshot),
+      lineTotal: Number(l.lineTotal ?? 0),
+      kotStage: l.kotStage ?? 'NONE',
+      categoryDiscountSnapshot: 0,
+      notes: l.notes || undefined,
+    })),
+    discount: {
+      type: discountType,
+      value: raw.discountValue ? Number(raw.discountValue) : 0,
+    },
+    billNumber: raw.billNumber ?? undefined,
+    billFrozen: Boolean(raw.billFrozen),
+    payments,
+    kots: Array.isArray(raw.kots)
+      ? raw.kots.map((k: any) => ({id: k.id, kotNumber: k.kotNumber, status: k.status}))
+      : [],
+  };
+}
+
+export function mapApiCategory(raw: any): MenuCategory {
+  return {
+    id: raw.id,
+    name: raw.name,
+    displayOrder: raw.displayOrder ?? 0,
+    isActive: Boolean(raw.isActive),
+    discountPercent: Number(raw.discountPercent ?? 0),
+    discountScope: raw.discountScope ?? 'ALL',
+  };
+}
+
+export function mapApiMenuItem(raw: any): MenuItem {
+  return {
+    id: raw.id,
+    categoryId: raw.categoryId,
+    name: raw.name,
+    description: raw.description ?? '',
+    basePrice: Number(raw.basePrice),
+    gstRate: Number(raw.taxRate ?? raw.gstRate ?? 5),
+    taxRate: Number(raw.taxRate ?? raw.gstRate ?? 5),
+    imageUrl: raw.imageUrl ?? undefined,
+    isActive: Boolean(raw.isActive),
+    isVeg: Boolean(raw.isVeg),
+    discountPercent: Number(raw.discountPercent ?? 0),
+    discountScope: raw.discountScope ?? 'ALL',
+    outletAvailability: raw.outletAvailability ?? (raw.outletId ? {[raw.outletId]: Boolean(raw.outletAvailable)} : {}),
+  };
+}
+
+function classifyAuditCategory(action: string, entityType: string): AuditLogEntry['category'] {
+  const act = (action || '').toUpperCase();
+  const ent = (entityType || '').toLowerCase();
+  if (act.includes('OUTLET') || ent === 'outlet') return 'OUTLET';
+  if (act.includes('TABLE') || act.includes('FLOOR') || ent === 'dining_table' || ent === 'floor') return 'FLOOR';
+  if (act.includes('MENU') || act.includes('CATEGORY') || act.includes('RECIPE') || ent.includes('menu')) return 'MENU';
+  if (act.includes('STOCK') || act.includes('INGREDIENT') || act.includes('INVENTORY') || ent.includes('ingredient')) return 'INVENTORY';
+  if (act.includes('USER') || act.includes('PIN') || ent === 'app_user') return 'STAFF';
+  return 'ORDER';
+}
+
+export function mapApiAuditLog(raw: any): AuditLogEntry {
+  const meta = raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : {};
+  const detail =
+    (typeof meta.description === 'string' && meta.description) ||
+    (meta.name ? `${meta.name}` : JSON.stringify(meta));
+  return {
+    id: raw.id,
+    outletId: raw.outletId ?? 'ALL',
+    outletName: raw.outletName ?? null,
+    category: classifyAuditCategory(raw.action, raw.entityType),
+    action: raw.action.replace(/_/g, ' '),
+    detail: detail === '{}' ? raw.entityType : detail,
+    actorName: raw.actorName ?? 'System',
+    createdAt: raw.createdAt,
+  };
+}
+
+export const liveApi = {
+  // --- AUTH ---
+  async login(email: string, password: string): Promise<{token: string; user: StaffUser; outlets: Outlet[]}> {
+    const res = await apiClient.post<{token: string; user: any; outlets: any[]}>('/api/auth/login', {
+      email,
+      password,
+    });
+    apiClient.setAuthToken(res.token);
+    return {
+      token: res.token,
+      user: mapApiUser(res.user),
+      outlets: (res.outlets ?? []).map(mapApiOutlet),
+    };
+  },
+
+  async me(): Promise<{user: StaffUser; outlets: Outlet[]}> {
+    const res = await apiClient.get<{user: any; outlets: any[]}>('/api/auth/me');
+    return {
+      user: mapApiUser(res.user),
+      outlets: (res.outlets ?? []).map(mapApiOutlet),
+    };
+  },
+
+  async logout(): Promise<void> {
+    try {
+      if (apiClient.getAuthToken()) {
+        await apiClient.post('/api/auth/logout', {});
+      }
+    } catch {
+      // Ignore network errors on sign out
+    } finally {
+      apiClient.setAuthToken(null);
+    }
+  },
+
+  async verifyPin(pin: string): Promise<{verified: boolean}> {
+    return apiClient.post<{verified: boolean}>('/api/auth/verify-pin', {pin});
+  },
+
+  async updateLockPin(params: {currentPin?: string; newPin: string}): Promise<{hasPin: boolean}> {
+    return apiClient.patch<{hasPin: boolean}>('/api/auth/pin', params);
+  },
+
+  // --- OUTLETS ---
+  async listOutlets(includeInactive = true): Promise<Outlet[]> {
+    const rows = await apiClient.get<any[]>(`/api/outlets?includeInactive=${includeInactive ? 'true' : 'false'}`);
+    return rows.map(mapApiOutlet);
+  },
+
+  async createOutlet(input: {name: string; city?: string; code: string}): Promise<Outlet> {
+    const row = await apiClient.post<any>('/api/outlets', {
+      name: input.name,
+      address: input.city || input.name,
+      code: input.code,
+    });
+    return mapApiOutlet(row);
+  },
+
+  async updateOutlet(
+    outletId: string,
+    input: {name?: string; city?: string; code?: string; isActive?: boolean},
+  ): Promise<Outlet> {
+    const row = await apiClient.patch<any>(`/api/outlets/${outletId}`, {
+      name: input.name,
+      address: input.city,
+      code: input.code,
+      isActive: input.isActive,
+    });
+    return mapApiOutlet(row);
+  },
+
+  async deleteOutlet(outletId: string): Promise<{deleted: boolean; deactivated: boolean}> {
+    return apiClient.delete(`/api/outlets/${outletId}`);
+  },
+
+  // --- USERS & AUDIT LOGS ---
+  async listUsers(): Promise<StaffUser[]> {
+    const rows = await apiClient.get<any[]>('/api/users');
+    return rows.map(mapApiUser);
+  },
+
+  async createUser(input: {
+    fullName: string;
+    email: string;
+    password: string;
+    role: UserRole;
+    assignedOutletIds: string[];
+    pin?: string;
+  }): Promise<StaffUser> {
+    const row = await apiClient.post<any>('/api/users', input);
+    return mapApiUser(row);
+  },
+
+  async updateUser(
+    userId: string,
+    input: {fullName?: string; role?: UserRole; assignedOutletIds?: string[]; isActive?: boolean; pin?: string | null},
+  ): Promise<StaffUser> {
+    const row = await apiClient.patch<any>(`/api/users/${userId}`, input);
+    return mapApiUser(row);
+  },
+
+  async deleteUser(userId: string): Promise<{deleted: boolean; deactivated: boolean}> {
+    return apiClient.delete(`/api/users/${userId}`);
+  },
+
+  async listAuditLogs(params?: {outletId?: string; limit?: number}): Promise<AuditLogEntry[]> {
+    const qs = new URLSearchParams();
+    if (params?.outletId && params.outletId !== 'ALL') qs.set('outletId', params.outletId);
+    qs.set('limit', String(params?.limit ?? 100));
+    const rows = await apiClient.get<any[]>(`/api/audit-logs?${qs.toString()}`);
+    return rows.map(mapApiAuditLog);
+  },
+
+  // --- FLOORS & TABLES ---
+  async listFloors(outletId: string): Promise<FloorZone[]> {
+    const rows = await apiClient.get<any[]>(`/api/outlets/${outletId}/floors`);
+    return rows.map((r) => mapApiFloor(r, outletId));
+  },
+
+  async listTablesByFloor(outletId: string, floorId: string): Promise<FloorTable[]> {
+    const rows = await apiClient.get<any[]>(`/api/outlets/${outletId}/floors/${encodeURIComponent(floorId)}/tables`);
+    return rows.map(mapApiTable);
+  },
+
+  async listAllOutletTables(outletId: string): Promise<FloorTable[]> {
+    const rows = await apiClient.get<any[]>(`/api/outlets/${outletId}/tables`);
+    return rows.map(mapApiTable);
+  },
+
+  async renameFloor(outletId: string, floorId: string, name: string): Promise<FloorZone> {
+    const raw = await apiClient.patch<any>(`/api/outlets/${outletId}/floors/${encodeURIComponent(floorId)}`, {name});
+    return mapApiFloor(raw, outletId);
+  },
+
+  async deleteFloor(outletId: string, floorId: string): Promise<void> {
+    await apiClient.delete(`/api/outlets/${outletId}/floors/${encodeURIComponent(floorId)}`);
+  },
+
+  async createTable(
+    outletId: string,
+    input: {
+      tableNumber: string;
+      floorName: string;
+      seatingCapacity: number;
+      shape?: TableShape;
+      posX?: number;
+      posY?: number;
+    },
+  ): Promise<FloorTable> {
+    const row = await apiClient.post<any>(`/api/outlets/${outletId}/tables`, input);
+    return mapApiTable(row);
+  },
+
+  async updateTable(
+    tableId: string,
+    input: {
+      tableNumber?: string;
+      floorName?: string;
+      seatingCapacity?: number;
+      shape?: TableShape;
+      posX?: number;
+      posY?: number;
+      isActive?: boolean;
+    },
+  ): Promise<FloorTable> {
+    const row = await apiClient.patch<any>(`/api/tables/${tableId}`, input);
+    return mapApiTable(row);
+  },
+
+  async deleteTable(tableId: string): Promise<void> {
+    await apiClient.delete(`/api/tables/${tableId}`);
+  },
+
+  // --- MENU & RECIPES ---
+  async listCategories(includeInactive = true): Promise<MenuCategory[]> {
+    const rows = await apiClient.get<any[]>(`/api/menu/categories?includeInactive=${includeInactive ? 'true' : 'false'}`);
+    return rows.map(mapApiCategory);
+  },
+
+  async createCategory(input: {name: string; displayOrder?: number}): Promise<MenuCategory> {
+    const row = await apiClient.post<any>('/api/menu/categories', input);
+    return mapApiCategory(row);
+  },
+
+  async updateCategory(
+    categoryId: string,
+    input: {name?: string; displayOrder?: number; isActive?: boolean; discountPercent?: number; discountScope?: DiscountScope},
+  ): Promise<MenuCategory> {
+    const row = await apiClient.patch<any>(`/api/menu/categories/${categoryId}`, input);
+    return mapApiCategory(row);
+  },
+
+  async listBrandMenuItems(includeInactive = true): Promise<MenuItem[]> {
+    const rows = await apiClient.get<any[]>(`/api/menu/items?includeInactive=${includeInactive ? 'true' : 'false'}`);
+    return rows.map(mapApiMenuItem);
+  },
+
+  async listOutletMenuBundle(outletId: string): Promise<{categories: MenuCategory[]; items: MenuItem[]}> {
+    const res = await apiClient.get<{categories: any[]; items: any[]}>(`/api/outlets/${outletId}/menu`);
+    return {
+      categories: (res.categories ?? []).map(mapApiCategory),
+      items: (res.items ?? []).map(mapApiMenuItem),
+    };
+  },
+
+  async createMenuItem(input: {
+    categoryId: string;
+    name: string;
+    description: string;
+    basePrice: number;
+    taxRate: number;
+    imageUrl?: string | null;
+    isVeg: boolean;
+    discountPercent?: number;
+    discountScope?: DiscountScope;
+    availableOutletIds?: string[];
+  }): Promise<MenuItem> {
+    const row = await apiClient.post<any>('/api/menu/items', input);
+    return mapApiMenuItem(row);
+  },
+
+  async updateMenuItem(
+    itemId: string,
+    input: {
+      categoryId?: string;
+      name?: string;
+      description?: string;
+      basePrice?: number;
+      taxRate?: number;
+      imageUrl?: string | null;
+      isVeg?: boolean;
+      isActive?: boolean;
+      discountPercent?: number;
+      discountScope?: DiscountScope;
+    },
+  ): Promise<MenuItem> {
+    const row = await apiClient.patch<any>(`/api/menu/items/${itemId}`, input);
+    return mapApiMenuItem(row);
+  },
+
+  async setItemAvailability(outletId: string, itemId: string, isAvailable: boolean): Promise<MenuItem> {
+    const row = await apiClient.patch<any>(`/api/outlets/${outletId}/menu/items/${itemId}/availability`, {
+      isAvailable,
+    });
+    return mapApiMenuItem(row);
+  },
+
+  // --- INVENTORY & RECIPES ---
+  async listIngredients(): Promise<Ingredient[]> {
+    const rows = await apiClient.get<any[]>('/api/inventory/ingredients');
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      baseUnit: r.baseUnit as BaseUnit,
+      lowStockThreshold: Number(r.lowStockThreshold),
+      outletBalances: r.outletBalances ?? {},
+    }));
+  },
+
+  async createIngredient(input: {
+    name: string;
+    baseUnit: BaseUnit;
+    lowStockThreshold: number;
+    openingBalances: Array<{outletId: string; quantity: number}>;
+  }): Promise<Ingredient> {
+    const r = await apiClient.post<any>('/api/inventory/ingredients', input);
+    return {
+      id: r.id,
+      name: r.name,
+      baseUnit: r.baseUnit as BaseUnit,
+      lowStockThreshold: Number(r.lowStockThreshold),
+      outletBalances: r.outletBalances ?? {},
+    };
+  },
+
+  async updateIngredient(ingredientId: string, input: {lowStockThreshold?: number; name?: string}): Promise<Ingredient> {
+    const r = await apiClient.patch<any>(`/api/inventory/ingredients/${ingredientId}`, input);
+    return {
+      id: r.id,
+      name: r.name,
+      baseUnit: r.baseUnit as BaseUnit,
+      lowStockThreshold: Number(r.lowStockThreshold),
+      outletBalances: r.outletBalances ?? {},
+    };
+  },
+
+  async adjustStock(input: {
+    outletId: string;
+    ingredientId: string;
+    movementType: 'OPENING' | 'ADDITION' | 'MANUAL_ADJUSTMENT';
+    quantityDelta: number;
+    reason: string;
+  }): Promise<void> {
+    await apiClient.post('/api/inventory/adjustments', input);
+  },
+
+  async listInventoryLedger(outletId: string, movementType?: MovementType): Promise<InventoryMovement[]> {
+    const qs = new URLSearchParams({outletId, limit: '200'});
+    if (movementType) qs.set('movementType', movementType);
+    const rows = await apiClient.get<any[]>(`/api/inventory/ledger?${qs.toString()}`);
+    return rows.map((m) => ({
+      id: m.id,
+      outletId: m.outletId,
+      ingredientId: m.ingredientId,
+      ingredientName: m.ingredientName,
+      baseUnit: m.baseUnit as BaseUnit,
+      movementType: m.movementType,
+      delta: Number(m.quantityDelta),
+      reason: m.reason,
+      referenceCode: m.kotNumber ?? undefined,
+      createdAt: m.createdAt,
+      actorName: m.actorName ?? 'Staff',
+    }));
+  },
+
+  async listAllRecipes(): Promise<Record<string, RecipeComponent[]>> {
+    const res = await apiClient.get<{recipes: Array<{menuItemId: string; components: any[]}>}>('/api/inventory/recipes');
+    const map: Record<string, RecipeComponent[]> = {};
+    for (const entry of res.recipes ?? []) {
+      map[entry.menuItemId] = (entry.components ?? []).map((c) => ({
+        ingredientId: c.ingredientId,
+        ingredientName: c.ingredientName,
+        baseUnit: c.baseUnit,
+        quantityPerUnit: Number(c.quantityPerUnit),
+      }));
+    }
+    return map;
+  },
+
+  async saveItemRecipe(
+    menuItemId: string,
+    components: Array<{ingredientId: string; quantityPerUnit: number}>,
+  ): Promise<void> {
+    await apiClient.put(`/api/menu/items/${menuItemId}/recipe`, {components});
+  },
+
+  // --- ORDERS & BILLING & PAYMENTS ---
+  async listOrders(outletId: string, status?: string): Promise<ManagedOrder[]> {
+    const qs = new URLSearchParams({outletId});
+    if (status) qs.set('status', status);
+    const rows = await apiClient.get<any[]>(`/api/outlets/${outletId}/orders?${qs.toString()}`);
+    return rows.map((r) => mapApiOrder(r));
+  },
+
+  async getOrderDetail(orderId: string): Promise<{order: ManagedOrder; bill: any}> {
+    const [rawOrder, billRes] = await Promise.all([
+      apiClient.get<any>(`/api/orders/${orderId}`),
+      apiClient.get<{bill: any}>(`/api/orders/${orderId}/bill`).catch(() => ({bill: null})),
+    ]);
+    const payments: PaymentRecord[] = (billRes?.bill?.payments ?? []).map((p: any) => ({
+      id: p.id,
+      outletId: p.outletId,
+      orderId: p.orderId,
+      billNumber: p.billNumber,
+      method: p.method,
+      amount: Number(p.amount),
+      reference: p.reference ?? undefined,
+      gatewayProvider: p.gatewayProvider,
+      recordedBy: p.recordedByName ?? p.recordedBy ?? 'Staff',
+      createdAt: p.createdAt,
+    }));
+    return {
+      order: mapApiOrder(rawOrder, payments),
+      bill: billRes?.bill ?? null,
+    };
+  },
+
+  async createOrder(
+    outletId: string,
+    input: {
+      orderType: 'DINE_IN' | 'TAKEAWAY';
+      tableId?: string | null;
+      guestCount?: number;
+      customerLabel?: string;
+      customerPhone?: string;
+      notes?: string;
+    },
+  ): Promise<ManagedOrder> {
+    const raw = await apiClient.post<any>(`/api/outlets/${outletId}/orders`, input, {
+      idempotencyKey: generateIdempotencyKey('create-order'),
+    });
+    return mapApiOrder(raw);
+  },
+
+  async createTakeawayOrder(input: {
+    outletId: string;
+    customerLabel: string;
+    phone?: string;
+    notes?: string;
+  }): Promise<TakeawayOrderResult> {
+    const order = await this.createOrder(input.outletId, {
+      orderType: 'TAKEAWAY',
+      customerLabel: input.customerLabel,
+      customerPhone: input.phone,
+      notes: input.notes,
+    });
+    return {
+      id: order.id,
+      orderNumber: order.orderNumber,
+      outletId: order.outletId,
+      customerLabel: order.customerLabel ?? input.customerLabel,
+      state: order.state,
+      createdAt: order.openedAt,
+    };
+  },
+
+  async addOrderItem(
+    orderId: string,
+    input: {menuItemId: string; quantity: number; notes?: string},
+  ): Promise<ManagedOrder> {
+    const raw = await apiClient.post<any>(`/api/orders/${orderId}/items`, input);
+    return mapApiOrder(raw);
+  },
+
+  async updateOrderItem(
+    orderId: string,
+    lineId: string,
+    input: {quantity?: number; notes?: string},
+  ): Promise<ManagedOrder> {
+    const raw = await apiClient.patch<any>(`/api/orders/${orderId}/items/${lineId}`, input);
+    return mapApiOrder(raw);
+  },
+
+  async deleteOrderItem(orderId: string, lineId: string): Promise<ManagedOrder> {
+    const raw = await apiClient.delete<any>(`/api/orders/${orderId}/items/${lineId}`);
+    return mapApiOrder(raw);
+  },
+
+  async sendToKitchen(orderId: string): Promise<{kot: any; order: ManagedOrder; stockWarnings: any[]}> {
+    const res = await apiClient.post<{kot: any; order: any; stockWarnings: any[]}>(
+      `/api/orders/${orderId}/send-to-kitchen`,
+      {},
+      {idempotencyKey: generateIdempotencyKey('kot')},
+    );
+    return {
+      kot: res.kot,
+      order: mapApiOrder(res.order),
+      stockWarnings: res.stockWarnings ?? [],
+    };
+  },
+
+  async cancelSubmittedItem(
+    orderId: string,
+    lineId: string,
+    input: {quantity: number; reason: string},
+  ): Promise<ManagedOrder> {
+    const raw = await apiClient.post<any>(`/api/orders/${orderId}/items/${lineId}/cancel`, input);
+    return mapApiOrder(raw);
+  },
+
+  async generateBill(orderId: string): Promise<any> {
+    const res = await apiClient.post<{bill: any}>(`/api/orders/${orderId}/bill`, {});
+    return res.bill;
+  },
+
+  async applyOrderDiscount(
+    orderId: string,
+    input: {discountType: 'NONE' | 'FIXED' | 'PERCENT'; discountValue: number | null},
+  ): Promise<any> {
+    const res = await apiClient.patch<{bill: any}>(`/api/orders/${orderId}/discount`, input);
+    return res.bill;
+  },
+
+  async recordPayment(
+    orderId: string,
+    input: {method: PaymentMethod; amount: number; reference?: string},
+  ): Promise<{payment: any; bill: any}> {
+    return apiClient.post<{payment: any; bill: any}>(`/api/orders/${orderId}/payments`, input, {
+      idempotencyKey: generateIdempotencyKey('pay'),
+    });
+  },
+
+  async createRazorpayOrder(
+    orderId: string,
+    input: {method: 'UPI' | 'CARD'; amount?: number},
+  ): Promise<{
+    intentId: string;
+    keyId: string;
+    razorpayOrderId: string;
+    orderId: string;
+    billId: string;
+    billNumber: string;
+    method: 'UPI' | 'CARD';
+    amount: number;
+    amountPaise: number;
+    currency: string;
+    receipt: string;
+  }> {
+    return apiClient.post(`/api/orders/${orderId}/payments/razorpay/order`, input);
+  },
+
+  async verifyRazorpayPayment(
+    orderId: string,
+    input: {
+      razorpayOrderId: string;
+      razorpayPaymentId: string;
+      razorpaySignature: string;
+      method?: 'UPI' | 'CARD';
+    },
+  ): Promise<{payment: any; bill: any; alreadyCaptured: boolean}> {
+    return apiClient.post(`/api/orders/${orderId}/payments/razorpay/verify`, input);
+  },
+
+  async closeOrder(orderId: string): Promise<any> {
+    return apiClient.post(`/api/orders/${orderId}/close`, {});
+  },
+
+  // --- KITCHEN DISPLAY ---
+  async listKitchenTickets(outletId: string): Promise<KitchenTicket[]> {
+    const rows = await apiClient.get<any[]>(`/api/outlets/${outletId}/kitchen/tickets`);
+    return rows.map((t) => ({
+      id: t.id,
+      kotNumber: t.kotNumber,
+      outletId: t.outletId,
+      orderId: t.orderId,
+      orderNumber: t.orderNumber,
+      orderType: t.orderType,
+      tableNumber: t.tableNumber ?? undefined,
+      customerLabel: t.customerLabel ?? undefined,
+      status: t.status,
+      createdAt: t.createdAt,
+      startedAt: t.startedAt ?? undefined,
+      readyAt: t.readyAt ?? undefined,
+      stockDeducted: Boolean(t.stockDeducted),
+      lines: (t.lines ?? []).map((l: any) => ({
+        id: l.id,
+        orderLineId: l.orderLineId,
+        itemId: l.itemId,
+        nameSnapshot: l.nameSnapshot,
+        quantity: l.quantity,
+        cancelledQuantity: l.cancelledQuantity ?? 0,
+        notes: l.notes ?? undefined,
+        recipeSnapshot: l.recipeSnapshot ?? [],
+      })),
+    }));
+  },
+
+  async updateKitchenTicketStatus(ticketId: string, status: 'PREPARING' | 'READY'): Promise<KitchenTicket> {
+    const t = await apiClient.patch<any>(`/api/kitchen/tickets/${ticketId}/status`, {status});
+    return {
+      id: t.id,
+      kotNumber: t.kotNumber,
+      outletId: t.outletId,
+      orderId: t.orderId,
+      orderNumber: t.orderNumber,
+      orderType: t.orderType,
+      tableNumber: t.tableNumber ?? undefined,
+      customerLabel: t.customerLabel ?? undefined,
+      status: t.status,
+      createdAt: t.createdAt,
+      startedAt: t.startedAt ?? undefined,
+      readyAt: t.readyAt ?? undefined,
+      stockDeducted: Boolean(t.stockDeducted),
+      lines: t.lines ?? [],
+    };
+  },
+
+  // --- DASHBOARD ---
+  async getDashboardMetrics(
+    outletId: 'ALL' | string,
+    range: 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'ALL',
+  ): Promise<DashboardMetrics> {
+    const qs = new URLSearchParams({
+      outletId: outletId || 'ALL',
+      range: range || 'TODAY',
+    });
+    return apiClient.get<DashboardMetrics>(`/api/dashboard/metrics?${qs.toString()}`);
+  },
+
+  // --- NOTIFICATIONS DERIVED LIVE ---
+  buildKitchenNotifications(tickets: KitchenTicket[]): FloorNotification[] {
+    return tickets
+      .filter((k) => k.status === 'NEW' || k.status === 'PREPARING')
+      .map((k) => ({
+        id: `notif-kot-${k.id}`,
+        title: `${k.kotNumber} · ${k.tableNumber ? `Table ${k.tableNumber}` : k.customerLabel ?? 'Takeaway'}`,
+        detail: `${k.lines.reduce((s, l) => s + Math.max(0, l.quantity - l.cancelledQuantity), 0)} item(s) · ${k.status}`,
+        timeAgo: k.status === 'NEW' ? 'Just arrived' : 'Cooking',
+        category: 'kitchen' as const,
+      }));
+  },
+};

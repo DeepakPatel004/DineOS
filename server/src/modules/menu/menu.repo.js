@@ -6,7 +6,7 @@ export function createMenuRepo(dbPool) {
         filters.push('is_active = TRUE');
       }
       const { rows } = await dbPool.query(
-        `SELECT id, brand_id, name, display_order, is_active, created_at, updated_at
+        `SELECT id, brand_id, name, display_order, is_active, discount_percent, discount_scope, created_at, updated_at
          FROM menu_category
          WHERE ${filters.join(' AND ')}
          ORDER BY display_order ASC, name ASC`,
@@ -17,7 +17,7 @@ export function createMenuRepo(dbPool) {
 
     async findCategoryById(client, categoryId, brandId) {
       const { rows } = await client.query(
-        `SELECT id, brand_id, name, display_order, is_active, created_at, updated_at
+        `SELECT id, brand_id, name, display_order, is_active, discount_percent, discount_scope, created_at, updated_at
          FROM menu_category
          WHERE id = $1 AND brand_id = $2`,
         [categoryId, brandId]
@@ -25,12 +25,12 @@ export function createMenuRepo(dbPool) {
       return rows[0] || null;
     },
 
-    async insertCategory(client, { brandId, name, displayOrder, isActive }) {
+    async insertCategory(client, { brandId, name, displayOrder, isActive, discountPercent = 0, discountScope = 'ALL' }) {
       const { rows } = await client.query(
-        `INSERT INTO menu_category (brand_id, name, display_order, is_active)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id, brand_id, name, display_order, is_active, created_at, updated_at`,
-        [brandId, name, displayOrder, isActive]
+        `INSERT INTO menu_category (brand_id, name, display_order, is_active, discount_percent, discount_scope)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+         RETURNING id, brand_id, name, display_order, is_active, discount_percent, discount_scope, created_at, updated_at`,
+        [brandId, name, displayOrder, isActive, discountPercent, JSON.stringify(discountScope)]
       );
       return rows[0];
     },
@@ -52,6 +52,14 @@ export function createMenuRepo(dbPool) {
         sets.push(`is_active = $${idx++}`);
         params.push(fields.isActive);
       }
+      if (fields.discountPercent !== undefined) {
+        sets.push(`discount_percent = $${idx++}`);
+        params.push(fields.discountPercent);
+      }
+      if (fields.discountScope !== undefined) {
+        sets.push(`discount_scope = $${idx++}::jsonb`);
+        params.push(JSON.stringify(fields.discountScope));
+      }
 
       if (sets.length === 0) {
         return this.findCategoryById(client, categoryId, brandId);
@@ -62,7 +70,7 @@ export function createMenuRepo(dbPool) {
         `UPDATE menu_category
          SET ${sets.join(', ')}
          WHERE id = $${idx++} AND brand_id = $${idx}
-         RETURNING id, brand_id, name, display_order, is_active, created_at, updated_at`,
+         RETURNING id, brand_id, name, display_order, is_active, discount_percent, discount_scope, created_at, updated_at`,
         params
       );
       return rows[0] || null;
@@ -104,7 +112,11 @@ export function createMenuRepo(dbPool) {
            item_active AS is_active,
            category_active,
            outlet_available,
-           is_orderable
+           is_orderable,
+           item_discount_percent,
+           item_discount_scope,
+           category_discount_percent,
+           category_discount_scope
          FROM v_outlet_menu
          WHERE ${filters.join(' AND ')}
          ORDER BY category_display_order ASC, name ASC`,
@@ -144,6 +156,8 @@ export function createMenuRepo(dbPool) {
            mi.image_url,
            mi.is_veg,
            mi.is_active,
+           mi.discount_percent,
+           mi.discount_scope,
            mi.created_at,
            mi.updated_at,
            COALESCE(
@@ -179,6 +193,8 @@ export function createMenuRepo(dbPool) {
            mi.image_url,
            mi.is_veg,
            mi.is_active,
+           mi.discount_percent,
+           mi.discount_scope,
            mi.created_at,
            mi.updated_at,
            COALESCE(
@@ -215,7 +231,11 @@ export function createMenuRepo(dbPool) {
            item_active AS is_active,
            category_active,
            outlet_available,
-           is_orderable
+           is_orderable,
+           item_discount_percent,
+           item_discount_scope,
+           category_discount_percent,
+           category_discount_scope
          FROM v_outlet_menu
          WHERE menu_item_id = $1 AND outlet_id = $2`,
         [itemId, outletId]
@@ -232,14 +252,15 @@ export function createMenuRepo(dbPool) {
       return rows.map((r) => r.id);
     },
 
-    async insertMenuItem(client, { brandId, categoryId, name, description, basePrice, taxRate, imageUrl, isVeg, isActive }) {
+    async insertMenuItem(client, { brandId, categoryId, name, description, basePrice, taxRate, imageUrl, isVeg, isActive, discountPercent = 0, discountScope = 'ALL' }) {
       const { rows } = await client.query(
         `INSERT INTO menu_item (
-           brand_id, category_id, name, description, base_price, tax_rate, image_url, is_veg, is_active
+           brand_id, category_id, name, description, base_price, tax_rate, image_url, is_veg, is_active,
+           discount_percent, discount_scope
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
          RETURNING id`,
-        [brandId, categoryId, name, description, basePrice, taxRate, imageUrl, isVeg, isActive]
+        [brandId, categoryId, name, description, basePrice, taxRate, imageUrl, isVeg, isActive, discountPercent, JSON.stringify(discountScope)]
       );
       return rows[0].id;
     },
@@ -280,6 +301,14 @@ export function createMenuRepo(dbPool) {
       if (fields.isActive !== undefined) {
         sets.push(`is_active = $${idx++}`);
         params.push(fields.isActive);
+      }
+      if (fields.discountPercent !== undefined) {
+        sets.push(`discount_percent = $${idx++}`);
+        params.push(fields.discountPercent);
+      }
+      if (fields.discountScope !== undefined) {
+        sets.push(`discount_scope = $${idx++}::jsonb`);
+        params.push(JSON.stringify(fields.discountScope));
       }
 
       if (sets.length === 0) return true;

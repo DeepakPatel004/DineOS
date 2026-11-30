@@ -353,5 +353,130 @@ export function createTablesService({ tablesRepo, dbPool }) {
         return mapTableRow(updated || existing);
       });
     },
+
+    async deleteTable({ actor, tableId }) {
+      return withTransaction(dbPool, async (client) => {
+        const existing = await tablesRepo.findTableByIdInBrand(client, tableId, actor.brandId);
+        if (!existing) {
+          throw notFound('Table not found.');
+        }
+        if (existing.has_open_order) {
+          throw conflict('TABLE_OCCUPIED', 'Cannot remove a table while an open dine-in order is active.');
+        }
+
+        const hasHistory = await tablesRepo.hasTableOrderHistory(client, tableId);
+        if (hasHistory) {
+          await tablesRepo.updateTable(client, tableId, { isActive: false });
+        } else {
+          await tablesRepo.deleteTableHard(client, tableId);
+        }
+
+        await tablesRepo.writeAuditLog(client, {
+          brandId: actor.brandId,
+          outletId: existing.outlet_id,
+          actorUserId: actor.id,
+          action: 'TABLE_REMOVED',
+          entityType: 'dining_table',
+          entityId: tableId,
+          metadata: { tableNumber: existing.table_number, floorName: existing.floor_name },
+        });
+
+        return { id: tableId, deleted: !hasHistory, deactivated: hasHistory };
+      });
+    },
+
+    async renameFloor({ actor, outletId, floorId, newName }) {
+      const cleanName = newName.trim();
+      return withTransaction(dbPool, async (client) => {
+        const tables = await tablesRepo.listOutletTablesRaw(client, outletId);
+        const targetSlug = slugifyFloor(floorId);
+        const matching = tables.filter(
+          (t) => slugifyFloor(t.floor_name) === targetSlug || t.floor_name.toLowerCase() === floorId.toLowerCase()
+        );
+        if (matching.length === 0) {
+          throw notFound('Floor not found in this outlet.');
+        }
+
+        const conflictFloor = tables.find(
+          (t) =>
+            slugifyFloor(t.floor_name) !== targetSlug &&
+            t.floor_name.toLowerCase() === cleanName.toLowerCase()
+        );
+        if (conflictFloor) {
+          throw conflict('FLOOR_EXISTS', `A floor named "${cleanName}" already exists in this outlet.`);
+        }
+
+        const oldName = matching[0].floor_name;
+        await tablesRepo.renameFloorTables(
+          client,
+          outletId,
+          matching.map((t) => t.id),
+          cleanName
+        );
+
+        await tablesRepo.writeAuditLog(client, {
+          brandId: actor.brandId,
+          outletId,
+          actorUserId: actor.id,
+          action: 'FLOOR_RENAMED',
+          entityType: 'floor',
+          entityId: outletId,
+          metadata: { oldName, newName: cleanName },
+        });
+
+        return {
+          id: slugifyFloor(cleanName),
+          outletId,
+          name: cleanName,
+          tableCount: matching.length,
+        };
+      });
+    },
+
+    async deleteFloor({ actor, outletId, floorId }) {
+      return withTransaction(dbPool, async (client) => {
+        const tables = await tablesRepo.listOutletTablesRaw(client, outletId);
+        const targetSlug = slugifyFloor(floorId);
+        const matching = tables.filter(
+          (t) => slugifyFloor(t.floor_name) === targetSlug || t.floor_name.toLowerCase() === floorId.toLowerCase()
+        );
+        if (matching.length === 0) {
+          throw notFound('Floor not found in this outlet.');
+        }
+
+        const distinctFloors = new Set(tables.map((t) => slugifyFloor(t.floor_name)));
+        if (distinctFloors.size <= 1) {
+          throw conflict('LAST_FLOOR', 'Each outlet must keep at least one active dining floor.');
+        }
+
+        const occupied = matching.find((t) => t.has_open_order);
+        if (occupied) {
+          throw conflict(
+            'TABLE_OCCUPIED',
+            `Cannot remove floor while Table ${occupied.table_number} has an active order.`
+          );
+        }
+
+        for (const t of matching) {
+          if (t.has_history) {
+            await tablesRepo.updateTable(client, t.id, { isActive: false });
+          } else {
+            await tablesRepo.deleteTableHard(client, t.id);
+          }
+        }
+
+        await tablesRepo.writeAuditLog(client, {
+          brandId: actor.brandId,
+          outletId,
+          actorUserId: actor.id,
+          action: 'FLOOR_REMOVED',
+          entityType: 'floor',
+          entityId: outletId,
+          metadata: { floorName: matching[0].floor_name },
+        });
+
+        return { removedFloor: matching[0].floor_name };
+      });
+    },
   };
 }

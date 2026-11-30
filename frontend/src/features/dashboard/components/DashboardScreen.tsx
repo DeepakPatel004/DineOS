@@ -1,4 +1,5 @@
 import React, {useMemo, useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -18,9 +19,10 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {operationsStore} from '@/src/features/operations/services/operations.store';
+import {liveApi} from '@/src/features/operations/services/live-api';
 import type {
   AuditLogEntry,
+  FloorZone,
   Outlet,
   PaymentMethod,
   StaffUser,
@@ -91,9 +93,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   // Create Staff Form State
   const [staffName, setStaffName] = useState('');
   const [staffEmail, setStaffEmail] = useState('');
-  const [staffPassword, setStaffPassword] = useState('demo1234');
+  const [staffPassword, setStaffPassword] = useState('DineOS@2026');
   const [staffRole, setStaffRole] = useState<UserRole>('OUTLET_STAFF');
-  const [staffOutletId, setStaffOutletId] = useState<string>(activeOutletId || 'outlet-chd');
+  const [staffOutletId, setStaffOutletId] = useState<string>(activeOutletId || outlets[0]?.id || '');
   const [staffPin, setStaffPin] = useState('5555');
 
   // Create / Edit Outlet Form State
@@ -112,43 +114,98 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [historyOutletFilter, setHistoryOutletFilter] = useState<'ALL' | string>('ALL');
   const [historyCategoryFilter, setHistoryCategoryFilter] = useState<AuditCategoryFilter>('ALL');
 
-  const metrics = useMemo(
-    () => operationsStore.getDashboardMetrics(revenueScope, dateRange),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [revenueScope, dateRange, revision],
-  );
+  // Live Backend Queries
+  const metricsQuery = useQuery({
+    queryKey: ['dashboard-metrics', revenueScope, dateRange],
+    queryFn: () => liveApi.getDashboardMetrics(revenueScope, dateRange),
+    staleTime: 10_000,
+  });
 
-  const staffList = useMemo(
-    () => [...operationsStore.staff],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [revision],
+  const usersQuery = useQuery({
+    queryKey: ['dashboard-users'],
+    queryFn: () => liveApi.listUsers(),
+    staleTime: 20_000,
+  });
+
+  const brandOutletsQuery = useQuery({
+    queryKey: ['dashboard-outlets-all'],
+    queryFn: () => liveApi.listOutlets(true),
+    staleTime: 20_000,
+  });
+
+  const auditLogsQuery = useQuery({
+    queryKey: ['dashboard-audit-logs', historyOutletFilter],
+    queryFn: () => liveApi.listAuditLogs({outletId: historyOutletFilter, limit: 150}),
+    staleTime: 15_000,
+  });
+
+  const menuItemsQuery = useQuery({
+    queryKey: ['menu-items-brand'],
+    queryFn: () => liveApi.listBrandMenuItems(true),
+    staleTime: 30_000,
+  });
+
+  const floorsByOutletQuery = useQuery<Record<string, FloorZone[]>>({
+    queryKey: ['dashboard-floors-map', outlets.map((o) => o.id).join(',')],
+    queryFn: async () => {
+      const entries = await Promise.all(
+        outlets.map(async (o): Promise<[string, FloorZone[]]> => {
+          try {
+            const list = await liveApi.listFloors(o.id);
+            return [o.id, list];
+          } catch {
+            return [o.id, []];
+          }
+        }),
+      );
+      return Object.fromEntries(entries);
+    },
+    enabled: outlets.length > 0,
+    staleTime: 30_000,
+  });
+
+  const metrics = metricsQuery.data ?? {
+    collectedRevenue: 0,
+    closedOrderCount: 0,
+    averageOrderValue: 0,
+    paymentBreakdown: {CASH: 0, UPI: 0, CARD: 0},
+    openOrdersCount: 0,
+    pendingKotsCount: 0,
+    lowStockCount: 0,
+    outletBreakdown: [],
+  };
+
+  const staffList = useMemo<StaffUser[]>(() => usersQuery.data ?? [], [usersQuery.data]);
+  const allBrandOutlets = useMemo<Outlet[]>(
+    () => (brandOutletsQuery.data?.length ? brandOutletsQuery.data : outlets),
+    [brandOutletsQuery.data, outlets],
   );
+  const allMenuItems = useMemo(() => menuItemsQuery.data ?? [], [menuItemsQuery.data]);
 
   const outletCards = useMemo(() => {
-    return outlets.map((o) => {
-      const outletFloors = operationsStore.floors.filter((f) => f.outletId === o.id);
-      const outletTables = operationsStore.tableBlueprints.filter((t) => t.outletId === o.id);
-      const totalSeats = outletTables.reduce((sum, t) => sum + t.capacity, 0);
-      const assignedStaff = operationsStore.staff.filter(
+    const floorsMap = floorsByOutletQuery.data ?? {};
+    const breakdownMap = new Map(
+      (metrics.outletBreakdown ?? []).map((b: any) => [b.outletId, b]),
+    );
+    return allBrandOutlets.map((o) => {
+      const outletFloors = floorsMap[o.id] ?? [];
+      const b: any = breakdownMap.get(o.id);
+      const assignedStaff = staffList.filter(
         (s) => s.role !== 'BRAND_ADMIN' && s.assignedOutletIds.includes(o.id),
-      ).length;
-      const lowStock = operationsStore.ingredients.filter(
-        (ing) => (ing.outletBalances[o.id] ?? 0) <= ing.lowStockThreshold,
       ).length;
       return {
         outlet: o,
         floors: outletFloors,
-        tableCount: outletTables.length,
-        totalSeats,
+        tableCount: b?.tableCount ?? 0,
+        totalSeats: b?.totalSeats ?? 0,
         assignedStaff,
-        lowStock,
+        lowStock: b?.lowStockCount ?? 0,
       };
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [outlets, revision]);
+  }, [allBrandOutlets, floorsByOutletQuery.data, metrics.outletBreakdown, staffList]);
 
   const filteredAuditLogs = useMemo(() => {
-    return operationsStore.auditLogs.filter((entry) => {
+    return (auditLogsQuery.data ?? []).filter((entry) => {
       if (historyOutletFilter !== 'ALL') {
         if (entry.outletId !== historyOutletFilter && entry.outletId !== 'ALL') return false;
       }
@@ -157,31 +214,31 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       }
       return true;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [historyOutletFilter, historyCategoryFilter, revision]);
+  }, [auditLogsQuery.data, historyOutletFilter, historyCategoryFilter]);
 
-  const handleCreateStaff = (e: React.FormEvent) => {
+  const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const created = operationsStore.createStaffMember({
-        name: staffName,
+      const created = await liveApi.createUser({
+        fullName: staffName,
         email: staffEmail,
         password: staffPassword,
         role: staffRole,
-        outletId: staffOutletId,
-        pinCode: staffPin,
+        assignedOutletIds: staffRole === 'BRAND_ADMIN' ? [] : [staffOutletId || activeOutletId],
+        pin: staffRole === 'BRAND_ADMIN' ? undefined : staffPin,
       });
       setStaffName('');
       setStaffEmail('');
-      setStaffPassword('demo1234');
+      setStaffPassword('DineOS@2026');
       setStaffPin(String(Math.floor(1000 + Math.random() * 9000)));
+      await Promise.all([usersQuery.refetch(), auditLogsQuery.refetch()]);
       onMutated();
       onNotify({
         title: `Staff account created: ${created.name}`,
         description:
           created.role === 'BRAND_ADMIN'
             ? `${created.roleLabel} · Sign in via ${created.email}.`
-            : `${created.roleLabel} · ${created.email} · Initial Lock PIN ${created.pinCode}.`,
+            : `${created.roleLabel} · ${created.email} · Initial Lock PIN set.`,
         tone: 'success',
       });
     } catch (err) {
@@ -193,9 +250,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     }
   };
 
-  const handleToggleStaffActive = (member: StaffUser) => {
+  const handleToggleStaffActive = async (member: StaffUser) => {
     try {
-      const updated = operationsStore.toggleStaffActive(member.id);
+      const updated = await liveApi.updateUser(member.id, {isActive: !member.isActive});
+      await Promise.all([usersQuery.refetch(), auditLogsQuery.refetch()]);
       onMutated();
       onNotify({
         title: `${updated.name} ${updated.isActive ? 'activated' : 'deactivated'}`,
@@ -213,22 +271,27 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     }
   };
 
-  const handleCreateOutlet = (e: React.FormEvent) => {
+  const handleCreateOutlet = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const created = operationsStore.createOutlet({
+      const created = await liveApi.createOutlet({
         name: newOutletName,
         city: newOutletCity || newOutletName,
         code: newOutletCode,
-        actorName: currentUser.name,
       });
       setNewOutletName('');
       setNewOutletCity('');
       setNewOutletCode('');
+      await Promise.all([
+        brandOutletsQuery.refetch(),
+        metricsQuery.refetch(),
+        floorsByOutletQuery.refetch(),
+        auditLogsQuery.refetch(),
+      ]);
       onMutated();
       onNotify({
         title: `Outlet added: ${created.name}`,
-        description: `Code ${created.code} · Main Dining (6 tables) and independent stock ready.`,
+        description: `Code ${created.code} · Main Dining starter tables and stock ledger initialized.`,
         tone: 'success',
       });
     } catch (err) {
@@ -248,19 +311,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     setEditOutletActive(outlet.isActive !== false);
   };
 
-  const handleSaveOutletEdit = (e: React.FormEvent) => {
+  const handleSaveOutletEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingOutlet) return;
     try {
-      const updated = operationsStore.updateOutlet({
-        outletId: editingOutlet.id,
+      const updated = await liveApi.updateOutlet(editingOutlet.id, {
         name: editOutletName,
         city: editOutletCity,
         code: editOutletCode,
         isActive: editOutletActive,
-        actorName: currentUser.name,
       });
       setEditingOutlet(null);
+      await Promise.all([brandOutletsQuery.refetch(), metricsQuery.refetch(), auditLogsQuery.refetch()]);
       onMutated();
       onNotify({
         title: `Outlet updated: ${updated.name}`,
@@ -276,21 +338,25 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     }
   };
 
-  const handleConfirmDeleteOutlet = () => {
+  const handleConfirmDeleteOutlet = async () => {
     if (!deleteOutletTarget) return;
+    const target = deleteOutletTarget;
     try {
-      const removed = operationsStore.deleteOutlet(deleteOutletTarget.id, currentUser.name);
-      if (revenueScope === removed.id) setRevenueScope('ALL');
-      if (historyOutletFilter === removed.id) setHistoryOutletFilter('ALL');
-      if (staffOutletId === removed.id) {
-        const remaining = operationsStore.outlets[0];
+      const res = await liveApi.deleteOutlet(target.id);
+      if (revenueScope === target.id) setRevenueScope('ALL');
+      if (historyOutletFilter === target.id) setHistoryOutletFilter('ALL');
+      if (staffOutletId === target.id) {
+        const remaining = allBrandOutlets.find((o) => o.id !== target.id);
         if (remaining) setStaffOutletId(remaining.id);
       }
       setDeleteOutletTarget(null);
+      await Promise.all([brandOutletsQuery.refetch(), metricsQuery.refetch(), auditLogsQuery.refetch()]);
       onMutated();
       onNotify({
-        title: `Outlet deleted: ${removed.name}`,
-        description: 'Floors, tables, and outlet stock removed.',
+        title: res.deactivated ? `Outlet deactivated: ${target.name}` : `Outlet deleted: ${target.name}`,
+        description: res.deactivated
+          ? 'Historical orders preserved; outlet marked inactive.'
+          : 'Floors, tables, and outlet stock removed.',
         tone: 'warning',
       });
     } catch (err) {
@@ -303,19 +369,19 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     }
   };
 
-  const handleConfirmDeleteStaff = () => {
+  const handleConfirmDeleteStaff = async () => {
     if (!deleteStaffTarget) return;
+    const target = deleteStaffTarget;
     try {
-      const removed = operationsStore.deleteStaffMember(
-        deleteStaffTarget.id,
-        currentUser.id,
-        currentUser.name,
-      );
+      const res = await liveApi.deleteUser(target.id);
       setDeleteStaffTarget(null);
+      await Promise.all([usersQuery.refetch(), auditLogsQuery.refetch()]);
       onMutated();
       onNotify({
-        title: `Staff deleted: ${removed.name}`,
-        description: `${removed.email} has been permanently removed.`,
+        title: res.deactivated ? `Staff deactivated: ${target.name}` : `Staff deleted: ${target.name}`,
+        description: res.deactivated
+          ? `${target.email} preserved in historical logs and deactivated.`
+          : `${target.email} has been permanently removed.`,
         tone: 'warning',
       });
     } catch (err) {
@@ -505,10 +571,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 Capacity
               </div>
               {(() => {
-                const scopedTables = operationsStore.tableBlueprints.filter(
-                  (t) => revenueScope === 'ALL' || t.outletId === revenueScope,
+                const scopedRows = (metrics.outletBreakdown ?? []).filter(
+                  (b: any) => revenueScope === 'ALL' || b.outletId === revenueScope,
                 );
-                const scopedSeats = scopedTables.reduce((sum, t) => sum + t.capacity, 0);
+                const scopedSeats = scopedRows.reduce((sum: number, b: any) => sum + (b.totalSeats ?? 0), 0);
+                const scopedTablesCount = scopedRows.reduce((sum: number, b: any) => sum + (b.tableCount ?? 0), 0);
                 return (
                   <>
                     <div className="mt-1.5 flex items-baseline gap-1.5">
@@ -518,7 +585,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       <span className="text-xs text-[#737780]">seats</span>
                     </div>
                     <div className="mt-1 text-xs text-[#737780]">
-                      {scopedTables.length} tables
+                      {scopedTablesCount} tables
                     </div>
                   </>
                 );
@@ -903,7 +970,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         <td className="px-4 py-3">
                           {member.role === 'BRAND_ADMIN' ? (
                             <span className="text-[11px] text-[#9AA0A6]">—</span>
-                          ) : member.pinChangedByStaff ? (
+                          ) : member.pinChangedByUser ? (
                             <div className="inline-flex items-center gap-1.5">
                               <span className="font-mono text-xs text-[#202124]">••••</span>
                               <span className="rounded border border-[#B7E4CC] bg-[#F4FBF7] px-1.5 py-0.5 text-[10px] font-semibold text-[#1E8E5A]">
@@ -913,10 +980,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                           ) : (
                             <div className="inline-flex items-center gap-1.5">
                               <span className="font-mono text-xs text-[#202124]">
-                                {member.pinCode}
+                                {member.hasPin ? '••••' : 'None'}
                               </span>
                               <span className="rounded border border-[#E5E7EB] bg-[#F5F6F8] px-1.5 py-0.5 text-[10px] font-medium text-[#737780]">
-                                Initial
+                                {member.hasPin ? 'Initial' : 'Unset'}
                               </span>
                             </div>
                           )}
@@ -926,7 +993,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                             <span className="text-[11px] font-semibold text-[#1E8E5A]">
                               Signed In
                             </span>
-                          ) : member.id !== 'user-admin-1' ? (
+                          ) : member.email !== 'admin@urbanfork.in' ? (
                             <div className="inline-flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
@@ -1210,11 +1277,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
               <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
                 <h2 className="font-[family-name:var(--font-display)] text-sm font-bold text-[#202124]">
-                  Dish GST Rates ({operationsStore.menuItems.length})
+                  Dish GST Rates ({allMenuItems.length})
                 </h2>
 
                 <div className="mt-3 grid max-h-[220px] grid-cols-2 gap-1.5 overflow-y-auto pr-1 dine-scroll">
-                  {operationsStore.menuItems.map((item) => (
+                  {allMenuItems.map((item) => (
                     <div
                       key={item.id}
                       className="flex items-center justify-between rounded-lg border border-[#ECEEF2] px-2.5 py-2 text-xs"

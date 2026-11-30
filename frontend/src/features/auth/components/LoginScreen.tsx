@@ -10,76 +10,103 @@ import {
   Shield,
   Store,
 } from 'lucide-react';
-import type {StaffUser, UserRole} from '@/src/features/operations/types/operations.types';
+import type {UserRole} from '@/src/features/operations/types/operations.types';
 
 interface LoginScreenProps {
-  staffList: StaffUser[];
-  onAuthenticate: (email: string, password: string) => {ok: boolean; error?: string};
-  onQuickSignIn: (userId: string) => void;
+  onAuthenticate: (email: string, password: string) => Promise<{ok: boolean; error?: string}>;
 }
 
-const WORKSPACE_META: Record<
-  UserRole,
+interface SeededRolePreset {
+  role: UserRole;
+  title: string;
+  subtitle: string;
+  outletTag: string;
+  email: string;
+  name: string;
+  icon: React.ComponentType<{className?: string}>;
+  badgeClass: string;
+}
+
+const SEEDED_ACCOUNTS: SeededRolePreset[] = [
   {
-    title: string;
-    subtitle: string;
-    icon: React.ComponentType<{className?: string}>;
-    badgeClass: string;
-  }
-> = {
-  BRAND_ADMIN: {
-    title: 'Admin',
-    subtitle: 'Outlets, menu, stock & staff',
+    role: 'BRAND_ADMIN',
+    title: 'Brand Admin',
+    subtitle: 'Outlets, menu, stock, staff & dashboard',
+    outletTag: 'All Outlets',
+    email: 'admin@urbanfork.in',
+    name: 'Aarav Mehta',
     icon: Shield,
     badgeClass: 'border-[#F5C3B3] bg-[#FFF4F0] text-[#E85D35]',
   },
-  OUTLET_STAFF: {
-    title: 'Outlet Staff',
-    subtitle: 'Floor, orders & billing',
+  {
+    role: 'OUTLET_STAFF',
+    title: 'Outlet Staff — Chandigarh',
+    subtitle: 'Floor, POS ordering, KOT & billing',
+    outletTag: 'Chandigarh (CHD)',
+    email: 'staff.chd@urbanfork.in',
+    name: 'Riya Sharma',
     icon: Store,
     badgeClass: 'border-[#B7E4CC] bg-[#F4FBF7] text-[#1E8E5A]',
   },
-  KITCHEN_STAFF: {
-    title: 'Kitchen',
-    subtitle: 'Order tickets',
+  {
+    role: 'OUTLET_STAFF',
+    title: 'Outlet Staff — Mohali',
+    subtitle: 'Floor, POS ordering, KOT & billing',
+    outletTag: 'Mohali (MOH)',
+    email: 'staff.moh@urbanfork.in',
+    name: 'Kabir Verma',
+    icon: Store,
+    badgeClass: 'border-[#B7E4CC] bg-[#F4FBF7] text-[#1E8E5A]',
+  },
+  {
+    role: 'KITCHEN_STAFF',
+    title: 'Kitchen Display — Chandigarh',
+    subtitle: 'Price-free KDS preparation queue',
+    outletTag: 'Chandigarh Kitchen',
+    email: 'kitchen.chd@urbanfork.in',
+    name: 'Vikram Singh',
     icon: ChefHat,
     badgeClass: 'border-[#F6D79A] bg-[#FFF9ED] text-[#B96C08]',
   },
-};
+  {
+    role: 'KITCHEN_STAFF',
+    title: 'Kitchen Display — Mohali',
+    subtitle: 'Price-free KDS preparation queue',
+    outletTag: 'Mohali Kitchen',
+    email: 'kitchen.moh@urbanfork.in',
+    name: 'Harpreet Kaur',
+    icon: ChefHat,
+    badgeClass: 'border-[#F6D79A] bg-[#FFF9ED] text-[#B96C08]',
+  },
+];
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({
-  staffList,
-  onAuthenticate,
-  onQuickSignIn,
-}) => {
+export const LoginScreen: React.FC<LoginScreenProps> = ({onAuthenticate}) => {
   const [email, setEmail] = useState('admin@urbanfork.in');
-  const [password, setPassword] = useState('demo1234');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setIsSubmitting(true);
 
-    window.setTimeout(() => {
-      const res = onAuthenticate(email, password);
-      setIsSubmitting(false);
+    try {
+      const res = await onAuthenticate(email.trim(), password);
       if (!res.ok) {
         setError(res.error ?? 'Invalid email or password.');
       }
-    }, 150);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
-
-  const rolesOrder: UserRole[] = ['BRAND_ADMIN', 'OUTLET_STAFF', 'KITCHEN_STAFF'];
 
   return (
     <div className="flex min-h-dvh w-full flex-col overflow-y-auto bg-[#F5F6F8] text-[#202124] lg:h-dvh lg:flex-row lg:overflow-hidden">
-      {/* Left / Top Pane: Email & Password Sign-In */}
+      {/* Left / Top Pane: Live JWT Email & Password Sign-In */}
       <section className="flex w-full shrink-0 flex-col justify-between border-b border-[#E5E7EB] bg-white p-6 sm:p-8 lg:w-[430px] lg:border-b-0 lg:border-r lg:p-10">
         <div>
-          {/* DineOS Brand Mark */}
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#202124]">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -105,6 +132,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <h1 className="font-[family-name:var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-[#202124]">
               Sign In
             </h1>
+            <p className="mt-1 text-xs text-[#737780]">
+              Authenticated via live PostgreSQL &amp; JWT session.
+            </p>
           </div>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -146,7 +176,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     setPassword(e.target.value);
                     setError(null);
                   }}
-                  placeholder="Enter password"
+                  placeholder="Enter password (DineOS@2026 for seeded accounts)"
                   className="h-12 w-full rounded-lg border border-[#D1D5DB] bg-white pl-10 pr-11 text-sm text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:outline-none"
                 />
                 <button
@@ -178,74 +208,61 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </form>
         </div>
 
-        <p className="mt-6 border-t border-[#E5E7EB] pt-4 text-xs text-[#737780]">
-          Default password for staff accounts:{' '}
-          <span className="font-mono font-semibold text-[#202124]">demo1234</span>
+        <p className="mt-6 text-[11px] text-[#737780]">
+          Lock screen uses your 4-digit tablet PIN after signing in.
         </p>
       </section>
 
-      {/* Right / Bottom Pane: Staff Accounts Directory */}
-      <section className="flex min-w-0 flex-1 flex-col justify-start p-6 sm:p-8 lg:justify-center lg:overflow-y-auto lg:p-10 dine-scroll">
+      {/* Right / Bottom Pane: Seeded Account Directory (fills email cleanly without bypassing auth) */}
+      <section className="flex flex-1 flex-col justify-center p-6 sm:p-8 lg:overflow-y-auto lg:p-12">
         <div className="mx-auto w-full max-w-2xl">
-          <h2 className="font-[family-name:var(--font-display)] text-lg font-bold tracking-[-0.02em] text-[#202124]">
-            Quick Sign In
-          </h2>
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-[family-name:var(--font-display)] text-lg font-bold text-[#202124]">
+                Seeded Staff Accounts
+              </h2>
+              <p className="mt-0.5 text-xs text-[#737780]">
+                Tap any account to pre-fill its email, then enter password{' '}
+                <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-[#202124] border border-[#E5E7EB]">
+                  DineOS@2026
+                </code>
+              </p>
+            </div>
+          </div>
 
-          <div className="mt-4 space-y-3.5">
-            {rolesOrder.map((roleKey) => {
-              const meta = WORKSPACE_META[roleKey];
-              const Icon = meta.icon;
-              const users = staffList.filter((u) => u.role === roleKey);
-
+          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {SEEDED_ACCOUNTS.map((acct) => {
+              const Icon = acct.icon;
+              const isSelected = email.trim().toLowerCase() === acct.email;
               return (
-                <div
-                  key={roleKey}
-                  className="rounded-xl border border-[#E5E7EB] bg-white p-4"
+                <button
+                  key={acct.email}
+                  type="button"
+                  onClick={() => {
+                    setEmail(acct.email);
+                    setError(null);
+                  }}
+                  className={`flex flex-col justify-between rounded-xl border p-4 text-left transition-all ${
+                    isSelected
+                      ? 'border-[#E85D35] bg-white ring-1 ring-[#E85D35]/30'
+                      : 'border-[#E5E7EB] bg-white hover:border-[#D1D5DB]'
+                  }`}
                 >
-                  <div className="flex items-center gap-2.5 border-b border-[#ECEEF2] pb-3">
+                  <div className="flex items-start justify-between gap-2">
                     <span
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${meta.badgeClass}`}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${acct.badgeClass}`}
                     >
-                      <Icon className="h-4 w-4" />
+                      <Icon className="h-3 w-3" />
+                      {acct.title}
                     </span>
-                    <div className="min-w-0">
-                      <div className="font-[family-name:var(--font-display)] text-sm font-bold text-[#202124]">
-                        {meta.title}
-                      </div>
-                      <div className="text-xs text-[#737780]">{meta.subtitle}</div>
-                    </div>
+                    <span className="font-mono text-[10px] text-[#737780]">{acct.outletTag}</span>
                   </div>
-
-                  <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {users.map((user) => (
-                      <button
-                        key={user.id}
-                        type="button"
-                        disabled={!user.isActive}
-                        onClick={() => onQuickSignIn(user.id)}
-                        className="group flex min-h-[54px] items-center justify-between gap-2 rounded-lg border border-[#E5E7EB] bg-[#F5F6F8]/60 px-3 py-2 text-left transition-colors hover:border-[#E85D35] hover:bg-[#FFF4F0]/50 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#202124] text-[11px] font-semibold text-white">
-                            {user.initials}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="truncate text-xs font-semibold text-[#202124]">
-                              {user.name}
-                            </div>
-                            <div className="truncate text-[11px] text-[#737780]">
-                              {user.roleLabel}
-                            </div>
-                            <div className="truncate font-mono text-[10px] text-[#9AA0A6]">
-                              {user.email}
-                            </div>
-                          </div>
-                        </div>
-                        <ArrowRight className="h-4 w-4 shrink-0 text-[#9AA0A6] transition-transform group-hover:translate-x-0.5 group-hover:text-[#E85D35]" />
-                      </button>
-                    ))}
+                  <div className="mt-3">
+                    <div className="text-sm font-semibold text-[#202124]">{acct.name}</div>
+                    <div className="font-mono text-xs text-[#737780]">{acct.email}</div>
+                    <div className="mt-1 text-[11px] text-[#737780]">{acct.subtitle}</div>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>

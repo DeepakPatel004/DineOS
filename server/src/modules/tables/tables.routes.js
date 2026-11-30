@@ -79,6 +79,21 @@ export function createOutletTablesRouter({ env, dbPool }) {
   );
 
   router.get('/floors', controller.listFloors);
+  router.patch(
+    '/floors/:floorId',
+    requireRole('BRAND_ADMIN'),
+    validate({
+      params: floorTablesParamsSchema,
+      body: z.object({ name: z.string().trim().min(1).max(80) }),
+    }),
+    controller.renameFloor
+  );
+  router.delete(
+    '/floors/:floorId',
+    requireRole('BRAND_ADMIN'),
+    validate({ params: floorTablesParamsSchema }),
+    controller.deleteFloor
+  );
   router.get(
     '/floors/:floorId/tables',
     validate({ params: floorTablesParamsSchema, query: listTablesQuerySchema }),
@@ -110,6 +125,11 @@ export function createTablesRouter({ env, dbPool }) {
     '/:tableId',
     validate({ params: tableIdParamsSchema, body: updateTableSchema }),
     controller.updateTable
+  );
+  router.delete(
+    '/:tableId',
+    validate({ params: tableIdParamsSchema }),
+    controller.deleteTable
   );
 
   return router;

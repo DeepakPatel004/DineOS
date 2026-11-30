@@ -1,5 +1,6 @@
 import { computeInitials } from '../../common/auth/authMiddleware.js';
-import { notFound } from '../../common/errors/AppError.js';
+import { withTransaction } from '../../common/db/pool.js';
+import { conflict, notFound } from '../../common/errors/AppError.js';
 
 function mapOutlet(row) {
   return {
@@ -33,9 +34,13 @@ function mapUserSummary(row) {
   };
 }
 
-export function createOutletsService(outletsRepo) {
+export function createOutletsService(outletsRepo, dbPool) {
   return {
-    async listAccessibleOutlets(user) {
+    async listAccessibleOutlets(user, { includeInactive = false } = {}) {
+      if (user.role === 'BRAND_ADMIN' && includeInactive) {
+        const rows = await outletsRepo.listBrandOutlets(user.brandId, { includeInactive: true });
+        return rows.map(mapOutlet);
+      }
       const rows = await outletsRepo.listOutletsForIds(user.accessibleOutletIds);
       return rows.map(mapOutlet);
     },
@@ -51,6 +56,132 @@ export function createOutletsService(outletsRepo) {
     async listOutletUsers(outletId) {
       const rows = await outletsRepo.listUsersByOutlet(outletId);
       return rows.map(mapUserSummary);
+    },
+
+    async createOutlet({ actor, input }) {
+      return withTransaction(dbPool, async (client) => {
+        let outletId;
+        try {
+          outletId = await outletsRepo.insertOutlet(client, {
+            brandId: actor.brandId,
+            name: input.name,
+            code: input.code,
+            address: input.address ?? input.city ?? '',
+            isActive: input.isActive ?? true,
+          });
+        } catch (err) {
+          if (err.code === '23505') {
+            throw conflict('OUTLET_EXISTS', `Outlet code "${input.code.toUpperCase()}" already exists.`);
+          }
+          throw err;
+        }
+
+        await outletsRepo.initOutletStarterData(client, {
+          brandId: actor.brandId,
+          outletId,
+        });
+
+        await outletsRepo.writeAuditLog(client, {
+          brandId: actor.brandId,
+          outletId,
+          actorUserId: actor.id,
+          action: 'OUTLET_CREATED',
+          entityType: 'outlet',
+          entityId: outletId,
+          metadata: { name: input.name, code: input.code.toUpperCase() },
+        });
+
+        const created = await outletsRepo.findOutletWithClient(client, outletId);
+        return mapOutlet(created);
+      });
+    },
+
+    async updateOutlet({ actor, outletId, input }) {
+      return withTransaction(dbPool, async (client) => {
+        const existing = await outletsRepo.findOutletWithClient(client, outletId);
+        if (!existing || existing.brand_id !== actor.brandId) {
+          throw notFound('Outlet not found.');
+        }
+
+        if (input.isActive === false) {
+          const openOrders = await outletsRepo.countOpenOrders(client, outletId);
+          if (openOrders > 0) {
+            throw conflict('OUTLET_HAS_OPEN_ORDERS', 'Close or cancel all open orders before deactivating this outlet.');
+          }
+        }
+
+        try {
+          await outletsRepo.updateOutlet(client, outletId, actor.brandId, {
+            name: input.name,
+            code: input.code,
+            address: input.address ?? input.city,
+            isActive: input.isActive,
+          });
+        } catch (err) {
+          if (err.code === '23505') {
+            throw conflict('OUTLET_EXISTS', `Outlet code "${input.code?.toUpperCase()}" already exists.`);
+          }
+          throw err;
+        }
+
+        await outletsRepo.writeAuditLog(client, {
+          brandId: actor.brandId,
+          outletId,
+          actorUserId: actor.id,
+          action: 'OUTLET_UPDATED',
+          entityType: 'outlet',
+          entityId: outletId,
+          metadata: { updatedFields: Object.keys(input) },
+        });
+
+        const updated = await outletsRepo.findOutletWithClient(client, outletId);
+        return mapOutlet(updated);
+      });
+    },
+
+    async deleteOutlet({ actor, outletId }) {
+      return withTransaction(dbPool, async (client) => {
+        const existing = await outletsRepo.findOutletWithClient(client, outletId);
+        if (!existing || existing.brand_id !== actor.brandId) {
+          throw notFound('Outlet not found.');
+        }
+
+        const activeCount = await outletsRepo.countBrandOutlets(client, actor.brandId);
+        if (existing.is_active && activeCount <= 1) {
+          throw conflict('LAST_OUTLET', 'At least one active outlet must remain in the brand.');
+        }
+
+        const openOrders = await outletsRepo.countOpenOrders(client, outletId);
+        if (openOrders > 0) {
+          throw conflict('OUTLET_HAS_OPEN_ORDERS', 'Cannot remove an outlet while open orders exist.');
+        }
+
+        const hasHistory = await outletsRepo.hasHistoricalRecords(client, outletId);
+        if (hasHistory) {
+          await outletsRepo.updateOutlet(client, outletId, actor.brandId, { isActive: false });
+          await outletsRepo.writeAuditLog(client, {
+            brandId: actor.brandId,
+            outletId,
+            actorUserId: actor.id,
+            action: 'OUTLET_DEACTIVATED',
+            entityType: 'outlet',
+            entityId: outletId,
+            metadata: { name: existing.name, softDeleted: true },
+          });
+          return { id: outletId, deleted: false, deactivated: true };
+        }
+
+        await outletsRepo.deleteOutletHard(client, outletId, actor.brandId);
+        await outletsRepo.writeAuditLog(client, {
+          brandId: actor.brandId,
+          actorUserId: actor.id,
+          action: 'OUTLET_DELETED',
+          entityType: 'outlet',
+          entityId: outletId,
+          metadata: { name: existing.name },
+        });
+        return { id: outletId, deleted: true, deactivated: false };
+      });
     },
   };
 }

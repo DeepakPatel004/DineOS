@@ -36,6 +36,18 @@ export function createUsersController(usersService) {
       }
     },
 
+    async deleteUser(req, res, next) {
+      try {
+        const result = await usersService.deleteUser({
+          actor: req.user,
+          userId: req.params.id,
+        });
+        return sendSuccess(res, result);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
     async listAuditLogs(req, res, next) {
       try {
         const logs = await usersService.listAuditLogs({

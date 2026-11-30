@@ -1,4 +1,5 @@
 import React, {useMemo, useRef, useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import {
   Building2,
   Check,
@@ -13,7 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import {DishImage} from '@/src/components/ui/DishImage';
-import {operationsStore} from '@/src/features/operations/services/operations.store';
+import {liveApi} from '@/src/features/operations/services/live-api';
+import {resolveEffectiveItemPricing} from '@/src/features/operations/services/pricing';
 import type {
   DiscountScope,
   MenuCategory,
@@ -43,13 +45,12 @@ interface CategoryDiscountDraft {
 export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   outlets,
   activeOutletId,
-  revision,
   onMutated,
   onNotify,
 }) => {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
   const [previewOutletId, setPreviewOutletId] = useState<string>(
-    activeOutletId || outlets[0]?.id || 'outlet-chd',
+    activeOutletId || outlets[0]?.id || '',
   );
   const [search, setSearch] = useState('');
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -64,7 +65,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   // Dish form state
   const [dishName, setDishName] = useState('');
   const [dishDesc, setDishDesc] = useState('');
-  const [dishCat, setDishCat] = useState('cat-pizza');
+  const [dishCat, setDishCat] = useState('');
   const [dishPrice, setDishPrice] = useState('299');
   const [dishGst, setDishGst] = useState('5');
   const [dishDiscountEnabled, setDishDiscountEnabled] = useState(false);
@@ -76,28 +77,40 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const categoriesQuery = useQuery({
+    queryKey: ['menu-categories'],
+    queryFn: () => liveApi.listCategories(true),
+    staleTime: 30_000,
+  });
+
+  const itemsQuery = useQuery({
+    queryKey: ['menu-items-brand'],
+    queryFn: () => liveApi.listBrandMenuItems(true),
+    staleTime: 30_000,
+  });
+
   const effectivePreviewOutletId = outlets.some((o) => o.id === previewOutletId)
     ? previewOutletId
-    : (outlets[0]?.id ?? 'outlet-chd');
+    : (outlets[0]?.id ?? '');
 
   const previewOutletName =
     outlets.find((o) => o.id === effectivePreviewOutletId)?.name ?? 'Outlet';
 
   const categories = useMemo(
-    () => [...operationsStore.categories].sort((a, b) => a.displayOrder - b.displayOrder),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [revision],
+    () => [...(categoriesQuery.data ?? [])].sort((a, b) => a.displayOrder - b.displayOrder),
+    [categoriesQuery.data],
   );
+
+  const allMenuItems = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data]);
 
   const items = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return operationsStore.menuItems.filter((item) => {
+    return allMenuItems.filter((item) => {
       if (selectedCategoryId !== 'ALL' && item.categoryId !== selectedCategoryId) return false;
       if (q && !item.name.toLowerCase().includes(q)) return false;
       return true;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedCategoryId, search, revision]);
+  }, [allMenuItems, selectedCategoryId, search]);
 
   const formatScopeLabel = (scope: DiscountScope): string => {
     if (scope === 'ALL') return 'All Restaurants';
@@ -122,39 +135,53 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     return next;
   };
 
-  const handleToggleCategory = (cat: MenuCategory) => {
-    operationsStore.updateCategory({
-      categoryId: cat.id,
-      isActive: !cat.isActive,
-    });
-    onMutated();
-    onNotify({
-      title: `${cat.name} ${!cat.isActive ? 'enabled' : 'disabled'}`,
-      description: !cat.isActive
-        ? 'Dishes in this category are available for new orders again.'
-        : 'Dishes in this category are blocked for new orders. Earlier KOTs remain unchanged.',
-      tone: !cat.isActive ? 'success' : 'warning',
-    });
+  const handleToggleCategory = async (cat: MenuCategory) => {
+    try {
+      await liveApi.updateCategory(cat.id, {isActive: !cat.isActive});
+      await categoriesQuery.refetch();
+      onMutated();
+      onNotify({
+        title: `${cat.name} ${!cat.isActive ? 'enabled' : 'disabled'}`,
+        description: !cat.isActive
+          ? 'Dishes in this category are available for new orders again.'
+          : 'Dishes in this category are blocked for new orders. Earlier KOTs remain unchanged.',
+        tone: !cat.isActive ? 'success' : 'warning',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Could not update category',
+        description: err instanceof Error ? err.message : 'Try again.',
+        tone: 'error',
+      });
+    }
   };
 
-  const handleTurnCategoryDiscountOff = (cat: MenuCategory) => {
+  const handleTurnCategoryDiscountOff = async (cat: MenuCategory) => {
     setCatDiscountDrafts((prev) => {
       const next = {...prev};
       delete next[cat.id];
       return next;
     });
     if (cat.discountPercent > 0) {
-      operationsStore.updateCategory({
-        categoryId: cat.id,
-        discountPercent: 0,
-        discountScope: 'ALL',
-      });
-      onMutated();
-      onNotify({
-        title: `${cat.name} discount turned off`,
-        description: 'Regular prices apply to new orders. Earlier KOTs are unchanged.',
-        tone: 'info',
-      });
+      try {
+        await liveApi.updateCategory(cat.id, {
+          discountPercent: 0,
+          discountScope: 'ALL',
+        });
+        await Promise.all([categoriesQuery.refetch(), itemsQuery.refetch()]);
+        onMutated();
+        onNotify({
+          title: `${cat.name} discount turned off`,
+          description: 'Regular prices apply to new orders. Earlier KOTs are unchanged.',
+          tone: 'info',
+        });
+      } catch (err) {
+        onNotify({
+          title: 'Could not turn off discount',
+          description: err instanceof Error ? err.message : 'Try again.',
+          tone: 'error',
+        });
+      }
     }
   };
 
@@ -168,7 +195,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     }));
   };
 
-  const handleSetCategoryDiscount = (cat: MenuCategory) => {
+  const handleSetCategoryDiscount = async (cat: MenuCategory) => {
     const draft = catDiscountDrafts[cat.id];
     if (!draft) return;
 
@@ -197,53 +224,80 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
         ? 'ALL'
         : draft.scope;
 
-    operationsStore.updateCategory({
-      categoryId: cat.id,
-      discountPercent: clamped,
-      discountScope: normalizedScope,
-    });
+    try {
+      await liveApi.updateCategory(cat.id, {
+        discountPercent: clamped,
+        discountScope: normalizedScope,
+      });
 
-    setCatDiscountDrafts((prev) => {
-      const next = {...prev};
-      delete next[cat.id];
-      return next;
-    });
+      setCatDiscountDrafts((prev) => {
+        const next = {...prev};
+        delete next[cat.id];
+        return next;
+      });
 
-    onMutated();
-    onNotify({
-      title: `${cat.name}: ${clamped}% off (${formatScopeLabel(normalizedScope)})`,
-      description: 'New discounted prices apply to future order lines only. Earlier KOTs are unchanged.',
-      tone: 'success',
-    });
+      await Promise.all([categoriesQuery.refetch(), itemsQuery.refetch()]);
+      onMutated();
+      onNotify({
+        title: `${cat.name}: ${clamped}% off (${formatScopeLabel(normalizedScope)})`,
+        description: 'New discounted prices apply to future order lines only. Earlier KOTs are unchanged.',
+        tone: 'success',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Could not apply discount',
+        description: err instanceof Error ? err.message : 'Check discount values.',
+        tone: 'error',
+      });
+    }
   };
 
-  const handleToggleItemGlobal = (item: MenuItem) => {
-    operationsStore.updateMenuItem({itemId: item.id, isActive: !item.isActive});
-    onMutated();
-    onNotify({
-      title: `${item.name} ${!item.isActive ? 'enabled' : 'disabled'}`,
-      tone: !item.isActive ? 'success' : 'warning',
-    });
+  const handleToggleItemGlobal = async (item: MenuItem) => {
+    try {
+      await liveApi.updateMenuItem(item.id, {isActive: !item.isActive});
+      await itemsQuery.refetch();
+      onMutated();
+      onNotify({
+        title: `${item.name} ${!item.isActive ? 'enabled' : 'disabled'}`,
+        tone: !item.isActive ? 'success' : 'warning',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Update failed',
+        description: err instanceof Error ? err.message : 'Could not update item.',
+        tone: 'error',
+      });
+    }
   };
 
-  const handleToggleOutletAvailability = (item: MenuItem, outletId: string, outletName: string) => {
-    const next = !item.outletAvailability[outletId];
-    operationsStore.updateMenuItem({
-      itemId: item.id,
-      outletAvailability: {[outletId]: next},
-    });
-    onMutated();
-    onNotify({
-      title: `${item.name} ${next ? 'available' : 'unavailable'} in ${outletName}`,
-      tone: 'info',
-    });
+  const handleToggleOutletAvailability = async (item: MenuItem, targetOutletId: string, outletName: string) => {
+    const next = !item.outletAvailability[targetOutletId];
+    try {
+      await liveApi.setItemAvailability(targetOutletId, item.id, next);
+      await itemsQuery.refetch();
+      onMutated();
+      onNotify({
+        title: `${item.name} ${next ? 'available' : 'unavailable'} in ${outletName}`,
+        tone: 'info',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Update failed',
+        description: err instanceof Error ? err.message : 'Could not update outlet availability.',
+        tone: 'error',
+      });
+    }
   };
 
-  const handleCreateCategory = (e: React.FormEvent) => {
+  const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCategoryName.trim()) return;
     try {
-      const created = operationsStore.createCategory(newCategoryName);
+      const created = await liveApi.createCategory({
+        name: newCategoryName.trim(),
+        displayOrder: categories.length + 1,
+      });
+      await categoriesQuery.refetch();
       setNewCategoryName('');
       setSelectedCategoryId(created.id);
       onMutated();
@@ -351,7 +405,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleSaveDish = (e: React.FormEvent) => {
+  const handleSaveDish = async (e: React.FormEvent) => {
     e.preventDefault();
     const priceNum = Number(dishPrice);
     const gstNum = Number(dishGst);
@@ -387,17 +441,17 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
 
     try {
       if (editingItem) {
-        operationsStore.updateMenuItem({
-          itemId: editingItem.id,
+        await liveApi.updateMenuItem(editingItem.id, {
           name: dishName,
           description: dishDesc,
           categoryId: dishCat,
           basePrice: priceNum,
-          gstRate: gstNum,
+          taxRate: gstNum,
           discountPercent: finalDiscPercent,
           discountScope: finalDiscScope,
-          imageUrl: dishImageUrl,
+          imageUrl: dishImageUrl.trim() ? dishImageUrl.trim() : null,
         });
+        await itemsQuery.refetch();
         setEditingItem(null);
         onMutated();
         const effectivePreview = Math.round(priceNum * (1 - finalDiscPercent / 100) * 100) / 100;
@@ -410,17 +464,19 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
           tone: 'success',
         });
       } else {
-        operationsStore.createMenuItem({
+        await liveApi.createMenuItem({
           name: dishName,
           description: dishDesc,
           categoryId: dishCat,
           basePrice: priceNum,
-          gstRate: gstNum,
+          taxRate: gstNum,
           discountPercent: finalDiscPercent,
           discountScope: finalDiscScope,
-          imageUrl: dishImageUrl,
+          imageUrl: dishImageUrl.trim() ? dishImageUrl.trim() : null,
           isVeg: dishVeg,
+          availableOutletIds: outlets.map((o) => o.id),
         });
+        await itemsQuery.refetch();
         setIsAddModalOpen(false);
         onMutated();
         onNotify({
@@ -533,7 +589,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-1">
             {categories.map((cat) => {
               const isSelected = selectedCategoryId === cat.id;
-              const dishCount = operationsStore.menuItems.filter(
+              const dishCount = allMenuItems.filter(
                 (i) => i.categoryId === cat.id,
               ).length;
               const draft = catDiscountDrafts[cat.id];
@@ -780,8 +836,9 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
               {items.map((item) => {
                 const cat = categories.find((c) => c.id === item.categoryId);
                 const catDisabled = !cat?.isActive;
-                const pricing = operationsStore.getEffectiveItemPricing(
-                  item.id,
+                const pricing = resolveEffectiveItemPricing(
+                  item,
+                  categories,
                   effectivePreviewOutletId,
                 );
 

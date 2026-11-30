@@ -85,7 +85,10 @@ export function createOrdersRepo(dbPool) {
 
     async findOrderableMenuItem(client, outletId, menuItemId) {
       const { rows } = await client.query(
-        `SELECT menu_item_id, name, base_price, tax_rate, is_orderable
+        `SELECT
+           menu_item_id, name, base_price, tax_rate, is_orderable,
+           item_discount_percent, item_discount_scope,
+           category_discount_percent, category_discount_scope
          FROM v_outlet_menu
          WHERE outlet_id = $1 AND menu_item_id = $2`,
         [outletId, menuItemId]
