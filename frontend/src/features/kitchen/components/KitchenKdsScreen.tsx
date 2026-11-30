@@ -1,0 +1,388 @@
+import React, {useEffect, useMemo, useState} from 'react';
+import {AlertCircle, CheckCircle2, ChefHat, Clock, Flame, History, RefreshCw} from 'lucide-react';
+import {operationsStore} from '@/src/features/operations/services/operations.store';
+import type {KitchenTicket, StaffUser} from '@/src/features/operations/types/operations.types';
+import {formatElapsedMinutes} from '@/src/utils/format';
+
+interface KitchenKdsScreenProps {
+  outletId: string;
+  outletName: string;
+  currentUser: StaffUser;
+  revision: number;
+  onMutated: () => void;
+  onNotify: (toast: {title: string; description?: string; tone: 'success' | 'info' | 'warning' | 'error'}) => void;
+}
+
+export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
+  outletId,
+  outletName,
+  currentUser,
+  revision,
+  onMutated,
+  onNotify,
+}) => {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [ticketErrors, setTicketErrors] = useState<Record<string, string>>({});
+  const [viewMode, setViewMode] = useState<'QUEUE' | 'HISTORY'>('QUEUE');
+
+  // 5-second KDS live age & queue polling tick (Part C.1 & E of PDF)
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 5000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const allOutletKots = useMemo(
+    () => operationsStore.kots.filter((k) => k.outletId === outletId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [outletId, revision],
+  );
+
+  const outletKots = useMemo(
+    () => allOutletKots.filter((k) => k.status !== 'CANCELLED'),
+    [allOutletKots],
+  );
+
+  const newTickets = outletKots.filter((k) => k.status === 'NEW');
+  const preparingTickets = outletKots.filter((k) => k.status === 'PREPARING');
+  const readyTickets = outletKots.filter((k) => k.status === 'READY');
+  const historyTickets = useMemo(
+    () =>
+      allOutletKots
+        .filter((k) => k.status === 'READY' || k.status === 'CANCELLED')
+        .sort((a, b) => new Date(b.readyAt ?? b.createdAt).getTime() - new Date(a.readyAt ?? a.createdAt).getTime()),
+    [allOutletKots],
+  );
+
+  const handleStartPreparing = (kot: KitchenTicket) => {
+    setTicketErrors((prev) => {
+      const copy = {...prev};
+      delete copy[kot.id];
+      return copy;
+    });
+    try {
+      operationsStore.startPreparingKot({
+        outletId,
+        kotId: kot.id,
+        actorName: currentUser.name,
+      });
+      onMutated();
+      onNotify({
+        title: `${kot.kotNumber} moved to Preparing`,
+        description: 'Kitchen preparation started and ingredient stock updated.',
+        tone: 'success',
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Stock check failed.';
+      setTicketErrors((prev) => ({...prev, [kot.id]: message}));
+      onNotify({
+        title: `Cannot start ${kot.kotNumber}`,
+        description: message,
+        tone: 'error',
+      });
+    }
+  };
+
+  const handleMarkReady = (kot: KitchenTicket) => {
+    try {
+      operationsStore.markKotReady({outletId, kotId: kot.id});
+      onMutated();
+      onNotify({
+        title: `${kot.kotNumber} marked Ready`,
+        description: `${kot.tableNumber ? `Table ${kot.tableNumber}` : 'Takeaway'} notified for pickup.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Transition rejected',
+        description: err instanceof Error ? err.message : 'Invalid KOT state.',
+        tone: 'error',
+      });
+    }
+  };
+
+  const renderTicketCard = (kot: KitchenTicket) => {
+    const ageMins = Math.floor((nowMs - new Date(kot.createdAt).getTime()) / 60000);
+    const ageColorClass =
+      ageMins >= 20 ? 'text-[#E85D35]' : ageMins >= 12 ? 'text-[#C97A10]' : 'text-[#737780]';
+    const inlineError = ticketErrors[kot.id];
+
+    return (
+      <article
+        key={kot.id}
+        className="rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-2xs"
+      >
+        {/* Ticket Metadata Header — Strictly ZERO prices for Kitchen Staff! */}
+        <div className="flex items-start justify-between gap-2 border-b border-[#ECEEF2] pb-2.5">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-[family-name:var(--font-display)] text-base font-bold text-[#202124]">
+                {kot.tableNumber ? `Table ${kot.tableNumber}` : 'Takeaway'}
+              </span>
+              <span className="font-mono text-xs font-medium text-[#737780] tabular-nums">
+                {kot.kotNumber}
+              </span>
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#737780]">
+              {kot.orderNumber}
+              {kot.customerLabel ? ` · ${kot.customerLabel}` : ''}
+            </div>
+          </div>
+
+          <span className={`inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums ${ageColorClass}`}>
+            <Clock className="h-3.5 w-3.5" />
+            {formatElapsedMinutes(kot.createdAt, nowMs)}
+          </span>
+        </div>
+
+        {/* Ticket Lines */}
+        <ul className="mt-2.5 space-y-2">
+          {kot.lines.map((line) => {
+            const activeQty = line.quantity - line.cancelledQuantity;
+            return (
+              <li key={line.id} className="text-sm">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span
+                    className={`font-medium ${
+                      activeQty === 0 ? 'text-[#9AA0A6] line-through' : 'text-[#202124]'
+                    }`}
+                  >
+                    <span className="mr-1.5 font-mono font-bold text-[#E85D35] tabular-nums">
+                      {activeQty}×
+                    </span>
+                    {line.nameSnapshot}
+                  </span>
+                  {line.cancelledQuantity > 0 && (
+                    <span className="font-mono text-[11px] text-[#E85D35]">
+                      -{line.cancelledQuantity}
+                    </span>
+                  )}
+                </div>
+                {line.notes && (
+                  <p className="mt-0.5 text-xs font-medium text-[#C97A10]">
+                    Note: {line.notes}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+
+        {/* Atomic Stock Shortage Error */}
+        {inlineError && (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-[#F5C3B3] bg-[#FFF4F0] p-2.5 text-xs text-[#B84220]">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{inlineError}</span>
+          </div>
+        )}
+
+        {/* Action Button */}
+        <div className="mt-3.5 pt-1">
+          {kot.status === 'NEW' && (
+            <button
+              type="button"
+              onClick={() => handleStartPreparing(kot)}
+              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D35] text-sm font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98]"
+            >
+              <Flame className="h-4 w-4" />
+              Start Preparing
+            </button>
+          )}
+          {kot.status === 'PREPARING' && (
+            <button
+              type="button"
+              onClick={() => handleMarkReady(kot)}
+              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E8E5A] text-sm font-semibold text-white transition-all hover:bg-[#167347] active:scale-[0.98]"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Mark Ready
+            </button>
+          )}
+          {kot.status === 'READY' && (
+            <div className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#F4FBF7] text-xs font-semibold text-[#156D44]">
+              <CheckCircle2 className="h-4 w-4" />
+              Ready for Pickup
+            </div>
+          )}
+        </div>
+      </article>
+    );
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[#F5F6F8]">
+      {/* KDS Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E7EB] bg-white px-4 py-2">
+        <h1 className="font-[family-name:var(--font-display)] text-base font-bold tracking-[-0.02em] text-[#202124]">
+          Kitchen · {outletName}
+        </h1>
+        <div className="flex items-center gap-2.5 text-xs text-[#737780]">
+          <div className="inline-flex h-10 items-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('QUEUE')}
+              className={`inline-flex h-full items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
+                viewMode === 'QUEUE'
+                  ? 'bg-white text-[#202124] shadow-xs'
+                  : 'text-[#737780] hover:text-[#202124]'
+              }`}
+            >
+              <ChefHat className="h-3.5 w-3.5" />
+              Live Queue ({newTickets.length + preparingTickets.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('HISTORY')}
+              className={`inline-flex h-full items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
+                viewMode === 'HISTORY'
+                  ? 'bg-white text-[#202124] shadow-xs'
+                  : 'text-[#737780] hover:text-[#202124]'
+              }`}
+            >
+              <History className="h-3.5 w-3.5" />
+              History ({historyTickets.length})
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNowMs(Date.now())}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Sync
+          </button>
+        </div>
+      </div>
+
+      {/* 3-Column Tablet KDS Board OR Completed/Cancelled History */}
+      {viewMode === 'HISTORY' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 dine-scroll">
+          {historyTickets.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-white p-10 text-center text-sm text-[#737780]">
+              No completed or cancelled tickets in this shift yet.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {historyTickets.map((kot) => (
+                <article
+                  key={kot.id}
+                  className="rounded-xl border border-[#E5E7EB] bg-white p-4"
+                >
+                  <div className="flex items-start justify-between gap-2 border-b border-[#ECEEF2] pb-2.5">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-[family-name:var(--font-display)] text-sm font-bold text-[#202124]">
+                          {kot.tableNumber ? `Table ${kot.tableNumber}` : 'Takeaway'}
+                        </span>
+                        <span className="font-mono text-xs text-[#737780]">{kot.kotNumber}</span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[#737780]">
+                        {kot.orderNumber} · Sent {formatElapsedMinutes(kot.createdAt, nowMs)} ago
+                      </div>
+                    </div>
+                    <span
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                        kot.status === 'READY'
+                          ? 'border-[#B7E4CC] bg-[#F4FBF7] text-[#156D44]'
+                          : 'border-[#F5C3B3] bg-[#FFF4F0] text-[#B84220]'
+                      }`}
+                    >
+                      {kot.status === 'READY' ? 'Ready' : 'Cancelled'}
+                    </span>
+                  </div>
+                  <ul className="mt-2.5 space-y-1.5 text-xs">
+                    {kot.lines.map((line) => {
+                      const activeQty = line.quantity - line.cancelledQuantity;
+                      return (
+                        <li key={line.id} className="flex items-baseline justify-between gap-2">
+                          <span className={activeQty === 0 ? 'text-[#9AA0A6] line-through' : 'font-medium text-[#202124]'}>
+                            <span className="mr-1.5 font-mono font-bold text-[#202124]">
+                              {line.quantity}×
+                            </span>
+                            {line.nameSnapshot}
+                          </span>
+                          {line.cancelledQuantity > 0 && (
+                            <span className="font-mono text-[11px] text-[#E85D35]">
+                              -{line.cancelledQuantity} cancelled
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+      <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#E5E7EB] overflow-y-auto md:grid-cols-3 md:divide-x md:divide-y-0 md:overflow-hidden dine-scroll">
+        {/* Column 1: NEW */}
+        <section className="flex flex-col md:min-h-0">
+          <div className="flex items-center justify-between border-b border-[#E5E7EB] bg-white px-3.5 py-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#C97A10]">
+              <ChefHat className="h-4 w-4" />
+              New
+            </span>
+            <span className="font-mono text-xs font-bold text-[#202124] tabular-nums">
+              {newTickets.length}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 md:min-h-0 md:flex-1 md:grid-cols-1 md:content-start md:overflow-y-auto dine-scroll">
+            {newTickets.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-white/70 p-6 text-center text-xs text-[#737780] sm:col-span-2 md:col-span-1">
+                No new tickets
+              </div>
+            ) : (
+              newTickets.map(renderTicketCard)
+            )}
+          </div>
+        </section>
+
+        {/* Column 2: PREPARING */}
+        <section className="flex flex-col md:min-h-0">
+          <div className="flex items-center justify-between border-b border-[#E5E7EB] bg-white px-3.5 py-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#E85D35]">
+              <Flame className="h-4 w-4" />
+              Preparing
+            </span>
+            <span className="font-mono text-xs font-bold text-[#202124] tabular-nums">
+              {preparingTickets.length}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 md:min-h-0 md:flex-1 md:grid-cols-1 md:content-start md:overflow-y-auto dine-scroll">
+            {preparingTickets.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-white/70 p-6 text-center text-xs text-[#737780] sm:col-span-2 md:col-span-1">
+                None preparing
+              </div>
+            ) : (
+              preparingTickets.map(renderTicketCard)
+            )}
+          </div>
+        </section>
+
+        {/* Column 3: READY */}
+        <section className="flex flex-col md:min-h-0">
+          <div className="flex items-center justify-between border-b border-[#E5E7EB] bg-white px-3.5 py-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1E8E5A]">
+              <CheckCircle2 className="h-4 w-4" />
+              Ready
+            </span>
+            <span className="font-mono text-xs font-bold text-[#202124] tabular-nums">
+              {readyTickets.length}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 md:min-h-0 md:flex-1 md:grid-cols-1 md:content-start md:overflow-y-auto dine-scroll">
+            {readyTickets.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-white/70 p-6 text-center text-xs text-[#737780] sm:col-span-2 md:col-span-1">
+                None ready
+              </div>
+            ) : (
+              readyTickets.map(renderTicketCard)
+            )}
+          </div>
+        </section>
+      </div>
+      )}
+    </div>
+  );
+};

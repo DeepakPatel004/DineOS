@@ -1,0 +1,357 @@
+import { withTransaction } from '../../common/db/pool.js';
+import { badRequest, conflict, notFound } from '../../common/errors/AppError.js';
+
+export const FLOOR_CANVAS = {
+  MAX_WIDTH: 1400,
+  MAX_HEIGHT: 900,
+  BORDER_PAD: 28,
+  CHAIR_BUFFER: 20,
+};
+
+const SHAPE_DEFAULT_SIZE = {
+  round: { width: 100, height: 100 },
+  square: { width: 108, height: 98 },
+  rectangle: { width: 168, height: 94 },
+  booth: { width: 124, height: 92 },
+  'bar-top': { width: 108, height: 74 },
+};
+
+function tablesOverlap(a, b, buffer = FLOOR_CANVAS.CHAIR_BUFFER) {
+  return (
+    Math.abs(a.x - b.x) < (a.width + b.width) / 2 + buffer &&
+    Math.abs(a.y - b.y) < (a.height + b.height) / 2 + buffer
+  );
+}
+
+function assertWithinFloorBounds({ x, y, width, height }) {
+  const minX = Math.ceil(width / 2 + FLOOR_CANVAS.BORDER_PAD);
+  const maxX = Math.floor(FLOOR_CANVAS.MAX_WIDTH - width / 2 - FLOOR_CANVAS.BORDER_PAD);
+  const minY = Math.ceil(height / 2 + FLOOR_CANVAS.BORDER_PAD);
+  const maxY = Math.floor(FLOOR_CANVAS.MAX_HEIGHT - height / 2 - FLOOR_CANVAS.BORDER_PAD);
+
+  if (x < minX || x > maxX || y < minY || y > maxY) {
+    throw badRequest(
+      'TABLE_OUT_OF_BOUNDS',
+      `Table position (${x}, ${y}) is outside the floor boundary (allowed X: ${minX}..${maxX}, Y: ${minY}..${maxY}).`
+    );
+  }
+}
+
+function assertNoTableOverlap({ candidate, existingTables, ignoreTableId = null }) {
+  for (const other of existingTables) {
+    if (ignoreTableId && other.id === ignoreTableId) continue;
+    if (
+      tablesOverlap(
+        candidate,
+        {
+          x: other.pos_x,
+          y: other.pos_y,
+          width: other.width,
+          height: other.height,
+        }
+      )
+    ) {
+      throw conflict(
+        'TABLE_OVERLAP',
+        `Table position overlaps with Table ${other.table_number} on ${other.floor_name}.`
+      );
+    }
+  }
+}
+
+function findFreeFloorPosition({ width, height, existingTables }) {
+  const minX = Math.ceil(width / 2 + FLOOR_CANVAS.BORDER_PAD + 12);
+  const maxX = Math.floor(FLOOR_CANVAS.MAX_WIDTH - width / 2 - FLOOR_CANVAS.BORDER_PAD);
+  const minY = Math.ceil(height / 2 + FLOOR_CANVAS.BORDER_PAD + 12);
+  const maxY = Math.floor(FLOOR_CANVAS.MAX_HEIGHT - height / 2 - FLOOR_CANVAS.BORDER_PAD);
+
+  for (let y = minY; y <= maxY; y += 36) {
+    for (let x = minX; x <= maxX; x += 36) {
+      const candidate = { x, y, width, height };
+      const collides = existingTables.some((other) =>
+        tablesOverlap(candidate, {
+          x: other.pos_x,
+          y: other.pos_y,
+          width: other.width,
+          height: other.height,
+        })
+      );
+      if (!collides) {
+        return { x, y };
+      }
+    }
+  }
+
+  throw conflict(
+    'FLOOR_FULL',
+    'No non-overlapping space remains on this floor for a new table.'
+  );
+}
+
+function slugifyFloor(name) {
+  return (name || 'main-floor')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function deriveTableStatus(orderStatus) {
+  if (!orderStatus) return 'AVAILABLE';
+  if (orderStatus === 'READY_FOR_BILLING') return 'BILL_PENDING';
+  return 'OCCUPIED';
+}
+
+function mapTableRow(row) {
+  const derivedStatus = deriveTableStatus(row.order_status);
+  const subtotal = Number(row.order_subtotal || 0);
+  const taxAmount = Number(row.order_tax_amount || 0);
+  const totalAmount = Number((subtotal + taxAmount).toFixed(2));
+  const elapsedMinutes = row.opened_at
+    ? Math.max(0, Math.floor((Date.now() - new Date(row.opened_at).getTime()) / 60_000))
+    : 0;
+
+  return {
+    id: row.id,
+    outletId: row.outlet_id,
+    floorId: slugifyFloor(row.floor_name),
+    floorName: row.floor_name,
+    tableNumber: row.table_number,
+    capacity: row.seating_capacity,
+    seatingCapacity: row.seating_capacity,
+    shape: row.shape,
+    x: row.pos_x,
+    y: row.pos_y,
+    width: row.width,
+    height: row.height,
+    isActive: row.is_active,
+    derivedStatus,
+    activeOrder: row.order_id
+      ? {
+          id: row.order_id,
+          orderNumber: row.order_number,
+          orderType: row.order_type,
+          state: row.order_status,
+          guestCount: row.guest_count,
+          openedAt: row.opened_at,
+          elapsedMinutes,
+          serverName: row.server_name || 'Staff',
+          notes: row.order_notes || '',
+          itemCount: row.order_item_count,
+          kotSummary: {
+            totalKots: row.total_kots,
+            pendingCount: row.pending_kots,
+            preparingCount: row.preparing_kots,
+            readyCount: row.ready_kots,
+          },
+          subtotal,
+          taxAmount,
+          totalAmount,
+        }
+      : null,
+  };
+}
+
+export function createTablesService({ tablesRepo, dbPool }) {
+  return {
+    async listFloors({ outletId }) {
+      const rows = await tablesRepo.listFloorsByOutlet(outletId);
+      return rows.map((row) => ({
+        id: slugifyFloor(row.floor_name),
+        outletId,
+        name: row.floor_name,
+        code: slugifyFloor(row.floor_name).toUpperCase(),
+        tableCount: row.table_count,
+        availableCount: row.available_count,
+        occupiedCount: row.occupied_count,
+        billPendingCount: row.bill_pending_count,
+      }));
+    },
+
+    async listTables({ outletId, floorFilter, includeInactive }) {
+      const rows = await tablesRepo.listTablesByOutlet(outletId, { includeInactive });
+      const mapped = rows.map(mapTableRow);
+      if (!floorFilter) {
+        return mapped;
+      }
+      const targetSlug = slugifyFloor(decodeURIComponent(floorFilter));
+      return mapped.filter((t) => t.floorId === targetSlug);
+    },
+
+    async getTableActiveOrder({ outletId, tableId }) {
+      const rows = await tablesRepo.listTablesByOutlet(outletId, { includeInactive: true });
+      const row = rows.find((r) => r.id === tableId);
+      if (!row) {
+        throw notFound('Table not found.');
+      }
+      const mapped = mapTableRow(row);
+      return {
+        table: mapped,
+        activeOrder: mapped.activeOrder,
+      };
+    },
+
+    async createTable({ actor, outletId, input }) {
+      return withTransaction(dbPool, async (client) => {
+        const shapeSize = SHAPE_DEFAULT_SIZE[input.shape] || { width: 108, height: 98 };
+        const width = input.width ?? shapeSize.width;
+        const height = input.height ?? shapeSize.height;
+
+        const floorTables = await tablesRepo.lockActiveFloorTables(
+          client,
+          outletId,
+          input.floorName
+        );
+
+        let posX = input.posX;
+        let posY = input.posY;
+        if (posX === undefined || posY === undefined) {
+          const auto = findFreeFloorPosition({ width, height, existingTables: floorTables });
+          posX = posX ?? auto.x;
+          posY = posY ?? auto.y;
+        }
+
+        assertWithinFloorBounds({ x: posX, y: posY, width, height });
+        if (input.isActive !== false) {
+          assertNoTableOverlap({
+            candidate: { x: posX, y: posY, width, height },
+            existingTables: floorTables,
+          });
+        }
+
+        let inserted;
+        try {
+          inserted = await tablesRepo.insertTable(client, {
+            outletId,
+            tableNumber: input.tableNumber,
+            floorName: input.floorName,
+            seatingCapacity: input.seatingCapacity,
+            shape: input.shape,
+            posX,
+            posY,
+            width,
+            height,
+            isActive: input.isActive,
+          });
+        } catch (err) {
+          if (err.code === '23505') {
+            throw conflict(
+              'TABLE_NUMBER_EXISTS',
+              `Table ${input.tableNumber} already exists in this outlet.`
+            );
+          }
+          throw err;
+        }
+
+        await tablesRepo.writeAuditLog(client, {
+          brandId: actor.brandId,
+          outletId,
+          actorUserId: actor.id,
+          action: 'TABLE_CREATED',
+          entityType: 'dining_table',
+          entityId: inserted.id,
+          metadata: {
+            tableNumber: inserted.table_number,
+            seatingCapacity: inserted.seating_capacity,
+            floorName: inserted.floor_name,
+            posX,
+            posY,
+          },
+        });
+
+        return mapTableRow(inserted);
+      });
+    },
+
+    async updateTable({ actor, tableId, input }) {
+      return withTransaction(dbPool, async (client) => {
+        const existing = await tablesRepo.findTableByIdInBrand(client, tableId, actor.brandId);
+        if (!existing) {
+          throw notFound('Table not found.');
+        }
+
+        if (input.isActive === false && existing.has_open_order) {
+          throw conflict(
+            'TABLE_OCCUPIED',
+            'Cannot deactivate a table while an open dine-in order is active.'
+          );
+        }
+
+        const nextShape = input.shape ?? existing.shape;
+        const shapeDefaults = SHAPE_DEFAULT_SIZE[nextShape];
+        const nextWidth =
+          input.width ?? (input.shape && shapeDefaults ? shapeDefaults.width : existing.width);
+        const nextHeight =
+          input.height ?? (input.shape && shapeDefaults ? shapeDefaults.height : existing.height);
+        const nextFloorName = input.floorName ?? existing.floor_name;
+        const nextPosX = input.posX ?? existing.pos_x;
+        const nextPosY = input.posY ?? existing.pos_y;
+        const nextIsActive = input.isActive ?? existing.is_active;
+
+        const geometryOrActiveChanged =
+          input.posX !== undefined ||
+          input.posY !== undefined ||
+          input.width !== undefined ||
+          input.height !== undefined ||
+          input.shape !== undefined ||
+          input.floorName !== undefined ||
+          input.isActive === true;
+
+        if (geometryOrActiveChanged && nextIsActive) {
+          assertWithinFloorBounds({
+            x: nextPosX,
+            y: nextPosY,
+            width: nextWidth,
+            height: nextHeight,
+          });
+
+          const floorTables = await tablesRepo.lockActiveFloorTables(
+            client,
+            existing.outlet_id,
+            nextFloorName
+          );
+          assertNoTableOverlap({
+            candidate: { x: nextPosX, y: nextPosY, width: nextWidth, height: nextHeight },
+            existingTables: floorTables,
+            ignoreTableId: tableId,
+          });
+        }
+
+        const updatePayload = {
+          ...input,
+          ...(input.shape && input.width === undefined && shapeDefaults
+            ? { width: shapeDefaults.width }
+            : {}),
+          ...(input.shape && input.height === undefined && shapeDefaults
+            ? { height: shapeDefaults.height }
+            : {}),
+        };
+
+        let updated;
+        try {
+          updated = await tablesRepo.updateTable(client, tableId, updatePayload);
+        } catch (err) {
+          if (err.code === '23505') {
+            throw conflict(
+              'TABLE_NUMBER_EXISTS',
+              `Table ${input.tableNumber} already exists in this outlet.`
+            );
+          }
+          throw err;
+        }
+
+        await tablesRepo.writeAuditLog(client, {
+          brandId: actor.brandId,
+          outletId: existing.outlet_id,
+          actorUserId: actor.id,
+          action: 'TABLE_UPDATED',
+          entityType: 'dining_table',
+          entityId: tableId,
+          metadata: { updatedFields: Object.keys(input) },
+        });
+
+        return mapTableRow(updated || existing);
+      });
+    },
+  };
+}

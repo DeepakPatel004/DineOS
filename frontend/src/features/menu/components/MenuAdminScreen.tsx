@@ -1,0 +1,1205 @@
+import React, {useMemo, useRef, useState} from 'react';
+import {
+  Building2,
+  Check,
+  Edit3,
+  ImagePlus,
+  Percent,
+  Plus,
+  Power,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {DishImage} from '@/src/components/ui/DishImage';
+import {operationsStore} from '@/src/features/operations/services/operations.store';
+import type {
+  DiscountScope,
+  MenuCategory,
+  MenuItem,
+  Outlet,
+} from '@/src/features/operations/types/operations.types';
+import {formatINR} from '@/src/utils/format';
+
+interface MenuAdminScreenProps {
+  outlets: Outlet[];
+  activeOutletId: string;
+  revision: number;
+  onMutated: () => void;
+  onNotify: (toast: {
+    title: string;
+    description?: string;
+    tone: 'success' | 'info' | 'warning' | 'error';
+  }) => void;
+}
+
+interface CategoryDiscountDraft {
+  percentText: string;
+  scope: DiscountScope;
+}
+
+export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
+  outlets,
+  activeOutletId,
+  revision,
+  onMutated,
+  onNotify,
+}) => {
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
+  const [previewOutletId, setPreviewOutletId] = useState<string>(
+    activeOutletId || outlets[0]?.id || 'outlet-chd',
+  );
+  const [search, setSearch] = useState('');
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+
+  // Per-category discount draft editor (open when Admin turns Discount On or clicks Edit)
+  const [catDiscountDrafts, setCatDiscountDrafts] = useState<
+    Record<string, CategoryDiscountDraft>
+  >({});
+
+  // Dish form state
+  const [dishName, setDishName] = useState('');
+  const [dishDesc, setDishDesc] = useState('');
+  const [dishCat, setDishCat] = useState('cat-pizza');
+  const [dishPrice, setDishPrice] = useState('299');
+  const [dishGst, setDishGst] = useState('5');
+  const [dishDiscountEnabled, setDishDiscountEnabled] = useState(false);
+  const [dishDiscount, setDishDiscount] = useState('10');
+  const [dishDiscountScope, setDishDiscountScope] = useState<DiscountScope>('ALL');
+  const [dishVeg, setDishVeg] = useState(true);
+  const [dishImageUrl, setDishImageUrl] = useState('');
+  const [imageError, setImageError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const effectivePreviewOutletId = outlets.some((o) => o.id === previewOutletId)
+    ? previewOutletId
+    : (outlets[0]?.id ?? 'outlet-chd');
+
+  const previewOutletName =
+    outlets.find((o) => o.id === effectivePreviewOutletId)?.name ?? 'Outlet';
+
+  const categories = useMemo(
+    () => [...operationsStore.categories].sort((a, b) => a.displayOrder - b.displayOrder),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [revision],
+  );
+
+  const items = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return operationsStore.menuItems.filter((item) => {
+      if (selectedCategoryId !== 'ALL' && item.categoryId !== selectedCategoryId) return false;
+      if (q && !item.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCategoryId, search, revision]);
+
+  const formatScopeLabel = (scope: DiscountScope): string => {
+    if (scope === 'ALL') return 'All Restaurants';
+    const names = scope
+      .map((id) => outlets.find((o) => o.id === id)?.name)
+      .filter((n): n is string => Boolean(n));
+    return names.length > 0 ? names.join(', ') : 'Selected';
+  };
+
+  const toggleOutletInScope = (currentScope: DiscountScope, targetOutletId: string): DiscountScope => {
+    if (currentScope === 'ALL') {
+      // Switching from "All" to choosing specific restaurant(s): start with the tapped restaurant
+      return [targetOutletId];
+    }
+    if (currentScope.includes(targetOutletId)) {
+      return currentScope.filter((id) => id !== targetOutletId);
+    }
+    const next = [...currentScope, targetOutletId];
+    if (outlets.length > 0 && next.length >= outlets.length) {
+      return 'ALL';
+    }
+    return next;
+  };
+
+  const handleToggleCategory = (cat: MenuCategory) => {
+    operationsStore.updateCategory({
+      categoryId: cat.id,
+      isActive: !cat.isActive,
+    });
+    onMutated();
+    onNotify({
+      title: `${cat.name} ${!cat.isActive ? 'enabled' : 'disabled'}`,
+      description: !cat.isActive
+        ? 'Dishes in this category are available for new orders again.'
+        : 'Dishes in this category are blocked for new orders. Earlier KOTs remain unchanged.',
+      tone: !cat.isActive ? 'success' : 'warning',
+    });
+  };
+
+  const handleTurnCategoryDiscountOff = (cat: MenuCategory) => {
+    setCatDiscountDrafts((prev) => {
+      const next = {...prev};
+      delete next[cat.id];
+      return next;
+    });
+    if (cat.discountPercent > 0) {
+      operationsStore.updateCategory({
+        categoryId: cat.id,
+        discountPercent: 0,
+        discountScope: 'ALL',
+      });
+      onMutated();
+      onNotify({
+        title: `${cat.name} discount turned off`,
+        description: 'Regular prices apply to new orders. Earlier KOTs are unchanged.',
+        tone: 'info',
+      });
+    }
+  };
+
+  const handleOpenCategoryDiscountEditor = (cat: MenuCategory) => {
+    setCatDiscountDrafts((prev) => ({
+      ...prev,
+      [cat.id]: {
+        percentText: cat.discountPercent > 0 ? String(cat.discountPercent) : '10',
+        scope: cat.discountPercent > 0 ? cat.discountScope : 'ALL',
+      },
+    }));
+  };
+
+  const handleSetCategoryDiscount = (cat: MenuCategory) => {
+    const draft = catDiscountDrafts[cat.id];
+    if (!draft) return;
+
+    const parsed = Number(draft.percentText);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 90) {
+      onNotify({
+        title: 'Enter a valid discount %',
+        description: 'Discount must be between 1% and 90%.',
+        tone: 'error',
+      });
+      return;
+    }
+
+    if (draft.scope !== 'ALL' && draft.scope.length === 0) {
+      onNotify({
+        title: 'Select at least one restaurant',
+        description: 'Choose one or more restaurants, or tap All Restaurants.',
+        tone: 'error',
+      });
+      return;
+    }
+
+    const clamped = Math.round(parsed * 100) / 100;
+    const normalizedScope: DiscountScope =
+      draft.scope !== 'ALL' && outlets.length > 0 && draft.scope.length >= outlets.length
+        ? 'ALL'
+        : draft.scope;
+
+    operationsStore.updateCategory({
+      categoryId: cat.id,
+      discountPercent: clamped,
+      discountScope: normalizedScope,
+    });
+
+    setCatDiscountDrafts((prev) => {
+      const next = {...prev};
+      delete next[cat.id];
+      return next;
+    });
+
+    onMutated();
+    onNotify({
+      title: `${cat.name}: ${clamped}% off (${formatScopeLabel(normalizedScope)})`,
+      description: 'New discounted prices apply to future order lines only. Earlier KOTs are unchanged.',
+      tone: 'success',
+    });
+  };
+
+  const handleToggleItemGlobal = (item: MenuItem) => {
+    operationsStore.updateMenuItem({itemId: item.id, isActive: !item.isActive});
+    onMutated();
+    onNotify({
+      title: `${item.name} ${!item.isActive ? 'enabled' : 'disabled'}`,
+      tone: !item.isActive ? 'success' : 'warning',
+    });
+  };
+
+  const handleToggleOutletAvailability = (item: MenuItem, outletId: string, outletName: string) => {
+    const next = !item.outletAvailability[outletId];
+    operationsStore.updateMenuItem({
+      itemId: item.id,
+      outletAvailability: {[outletId]: next},
+    });
+    onMutated();
+    onNotify({
+      title: `${item.name} ${next ? 'available' : 'unavailable'} in ${outletName}`,
+      tone: 'info',
+    });
+  };
+
+  const handleCreateCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCategoryName.trim()) return;
+    try {
+      const created = operationsStore.createCategory(newCategoryName);
+      setNewCategoryName('');
+      setSelectedCategoryId(created.id);
+      onMutated();
+      onNotify({
+        title: `Category "${created.name}" created`,
+        description: 'Ready for new dishes across your outlets.',
+        tone: 'success',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Could not create category',
+        description: err instanceof Error ? err.message : 'Check category name.',
+        tone: 'error',
+      });
+    }
+  };
+
+  const openEditModal = (item: MenuItem) => {
+    setEditingItem(item);
+    setDishName(item.name);
+    setDishDesc(item.description);
+    setDishCat(item.categoryId);
+    setDishPrice(String(item.basePrice));
+    setDishGst(String(item.gstRate));
+    const hasDiscount = (item.discountPercent ?? 0) > 0;
+    setDishDiscountEnabled(hasDiscount);
+    setDishDiscount(hasDiscount ? String(item.discountPercent) : '10');
+    setDishDiscountScope(item.discountScope ?? 'ALL');
+    setDishVeg(item.isVeg);
+    setDishImageUrl(item.imageUrl ?? '');
+    setImageError(null);
+  };
+
+  const openCreateModal = () => {
+    setEditingItem(null);
+    setDishName('');
+    setDishDesc('');
+    setDishCat(selectedCategoryId === 'ALL' ? (categories[0]?.id ?? 'cat-pizza') : selectedCategoryId);
+    setDishPrice('320');
+    setDishGst('5');
+    setDishDiscountEnabled(false);
+    setDishDiscount('10');
+    setDishDiscountScope('ALL');
+    setDishVeg(true);
+    setDishImageUrl('');
+    setImageError(null);
+    setIsAddModalOpen(true);
+  };
+
+  const handleImageFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImageError(null);
+
+    if (!file.type.startsWith('image/')) {
+      setImageError('Please select a valid image file (JPG, PNG, or WebP).');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setImageError('Image exceeds 2 MB limit. Choose a smaller dish photo.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setDishImageUrl(reader.result);
+      }
+    };
+    reader.onerror = () => {
+      setImageError('Could not read the selected image file.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveDish = (e: React.FormEvent) => {
+    e.preventDefault();
+    const priceNum = Number(dishPrice);
+    const gstNum = Number(dishGst);
+    if (Number.isNaN(priceNum) || priceNum < 0) return;
+
+    let finalDiscPercent = 0;
+    let finalDiscScope: DiscountScope = 'ALL';
+
+    if (dishDiscountEnabled) {
+      const parsed = Number(dishDiscount);
+      if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 90) {
+        onNotify({
+          title: 'Enter a valid discount %',
+          description: 'Dish discount must be between 1% and 90%.',
+          tone: 'error',
+        });
+        return;
+      }
+      if (dishDiscountScope !== 'ALL' && dishDiscountScope.length === 0) {
+        onNotify({
+          title: 'Select at least one restaurant',
+          description: 'Choose one or more restaurants, or tap All Restaurants.',
+          tone: 'error',
+        });
+        return;
+      }
+      finalDiscPercent = Math.round(parsed * 100) / 100;
+      finalDiscScope =
+        dishDiscountScope !== 'ALL' && outlets.length > 0 && dishDiscountScope.length >= outlets.length
+          ? 'ALL'
+          : dishDiscountScope;
+    }
+
+    try {
+      if (editingItem) {
+        operationsStore.updateMenuItem({
+          itemId: editingItem.id,
+          name: dishName,
+          description: dishDesc,
+          categoryId: dishCat,
+          basePrice: priceNum,
+          gstRate: gstNum,
+          discountPercent: finalDiscPercent,
+          discountScope: finalDiscScope,
+          imageUrl: dishImageUrl,
+        });
+        setEditingItem(null);
+        onMutated();
+        const effectivePreview = Math.round(priceNum * (1 - finalDiscPercent / 100) * 100) / 100;
+        onNotify({
+          title: `${dishName} updated`,
+          description:
+            finalDiscPercent > 0
+              ? `New price ${formatINR(effectivePreview)} (${finalDiscPercent}% off · ${formatScopeLabel(finalDiscScope)}). Earlier KOTs unaffected.`
+              : `Price ${formatINR(priceNum)} and ${gstNum}% tax saved for new orders.`,
+          tone: 'success',
+        });
+      } else {
+        operationsStore.createMenuItem({
+          name: dishName,
+          description: dishDesc,
+          categoryId: dishCat,
+          basePrice: priceNum,
+          gstRate: gstNum,
+          discountPercent: finalDiscPercent,
+          discountScope: finalDiscScope,
+          imageUrl: dishImageUrl,
+          isVeg: dishVeg,
+        });
+        setIsAddModalOpen(false);
+        onMutated();
+        onNotify({
+          title: `${dishName} added to menu`,
+          description: `Enabled across all ${outlets.length} outlets.`,
+          tone: 'success',
+        });
+      }
+    } catch (err) {
+      onNotify({
+        title: 'Save failed',
+        description: err instanceof Error ? err.message : 'Check input values.',
+        tone: 'error',
+      });
+    }
+  };
+
+  const modalPreviewPrice = useMemo(() => {
+    const p = Number(dishPrice) || 0;
+    const d = dishDiscountEnabled ? Math.max(0, Math.min(90, Number(dishDiscount) || 0)) : 0;
+    return Math.round(p * (1 - d / 100) * 100) / 100;
+  }, [dishPrice, dishDiscountEnabled, dishDiscount]);
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E5E7EB] px-4 py-2 lg:px-5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="font-[family-name:var(--font-display)] text-base font-bold tracking-[-0.02em] text-[#202124]">
+            Menu
+          </h1>
+
+          <div className="flex h-10 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] px-3">
+            <Building2 className="h-3.5 w-3.5 text-[#E85D35]" />
+            <select
+              aria-label="Preview menu prices for outlet"
+              value={effectivePreviewOutletId}
+              onChange={(e) => setPreviewOutletId(e.target.value)}
+              className="h-full bg-transparent pr-1 text-xs font-semibold text-[#202124] focus:outline-none"
+            >
+              {outlets.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="relative w-44 sm:w-52">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search dishes..."
+              className="h-10 w-full rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] pl-9 pr-3 text-xs focus:border-[#E85D35] focus:bg-white focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.97] whitespace-nowrap"
+          >
+            <Plus className="h-4 w-4" />
+            Add Dish
+          </button>
+        </div>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+        {/* Categories Panel */}
+        <aside className="flex max-h-[260px] w-full shrink-0 flex-col border-b border-[#E5E7EB] bg-[#F5F6F8]/60 p-3 overflow-y-auto dine-scroll md:h-full md:max-h-none md:w-[278px] md:border-b-0 md:border-r lg:w-[304px]">
+          <div className="mb-2 flex items-center justify-between px-1">
+            <span className="text-xs font-semibold text-[#737780]">
+              Categories ({categories.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedCategoryId('ALL')}
+              className={`text-xs font-medium ${
+                selectedCategoryId === 'ALL'
+                  ? 'text-[#E85D35]'
+                  : 'text-[#737780] hover:text-[#202124]'
+              }`}
+            >
+              Show All
+            </button>
+          </div>
+
+          <form onSubmit={handleCreateCategory} className="mb-3 flex gap-1.5">
+            <input
+              type="text"
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              placeholder="New category name..."
+              className="h-9 min-w-0 flex-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!newCategoryName.trim()}
+              title="Add menu category"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#202124] text-white transition-colors hover:bg-[#35373B] disabled:opacity-40"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </form>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-1">
+            {categories.map((cat) => {
+              const isSelected = selectedCategoryId === cat.id;
+              const dishCount = operationsStore.menuItems.filter(
+                (i) => i.categoryId === cat.id,
+              ).length;
+              const draft = catDiscountDrafts[cat.id];
+              const isDiscountOn = Boolean(draft) || cat.discountPercent > 0;
+
+              return (
+                <div
+                  key={cat.id}
+                  onClick={() => setSelectedCategoryId(cat.id)}
+                  className={`cursor-pointer rounded-xl border p-3 transition-colors ${
+                    isSelected
+                      ? 'border-[#E85D35] bg-white shadow-2xs'
+                      : 'border-[#E5E7EB] bg-white hover:border-[#D1D5DB]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div
+                        className={`text-sm font-semibold ${
+                          cat.isActive ? 'text-[#202124]' : 'text-[#9AA0A6] line-through'
+                        }`}
+                      >
+                        {cat.name}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[#737780]">
+                        {dishCount} dishes · {cat.isActive ? 'Active' : 'Disabled'}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleCategory(cat);
+                      }}
+                      title={cat.isActive ? `Disable all ${cat.name}` : `Enable ${cat.name}`}
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-[0.95] ${
+                        cat.isActive
+                          ? 'border-[#B7E4CC] bg-[#F4FBF7] text-[#1E8E5A]'
+                          : 'border-[#F5C3B3] bg-[#FFF4F0] text-[#E85D35]'
+                      }`}
+                    >
+                      <Power className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* Category Discount: Off / On -> Multi-Restaurant + All Restaurants -> Set */}
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="mt-2.5 space-y-2 border-t border-[#ECEEF2] pt-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#737780]">
+                        <Percent className="h-3 w-3 text-[#E85D35]" />
+                        Discount
+                      </span>
+
+                      <div className="inline-flex rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleTurnCategoryDiscountOff(cat)}
+                          className={`h-7 min-w-[40px] rounded-md px-2 text-[11px] font-semibold transition-all ${
+                            !isDiscountOn
+                              ? 'bg-[#202124] text-white shadow-2xs'
+                              : 'text-[#737780] hover:text-[#202124]'
+                          }`}
+                        >
+                          Off
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCategoryDiscountEditor(cat)}
+                          className={`h-7 min-w-[40px] rounded-md px-2 text-[11px] font-semibold transition-all ${
+                            isDiscountOn
+                              ? 'bg-[#1E8E5A] text-white shadow-2xs'
+                              : 'text-[#737780] hover:text-[#202124]'
+                          }`}
+                        >
+                          On
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Active Saved Summary (when On and not currently editing draft) */}
+                    {!draft && cat.discountPercent > 0 && (
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-[#B7E4CC] bg-[#F4FBF7] px-2.5 py-1.5">
+                        <div className="min-w-0">
+                          <div className="font-mono text-xs font-bold text-[#156D44]">
+                            {cat.discountPercent}% off
+                          </div>
+                          <div className="truncate text-[10px] font-medium text-[#1E8E5A]">
+                            {formatScopeLabel(cat.discountScope)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCategoryDiscountEditor(cat)}
+                          className="h-7 shrink-0 rounded-md border border-[#B7E4CC] bg-white px-2 text-[11px] font-semibold text-[#156D44] hover:bg-[#E6F7EE]"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Expanded Draft Editor when turned On or Editing */}
+                    {draft && (
+                      <div className="space-y-2 rounded-lg border border-[#E5E7EB] bg-[#F5F6F8]/80 p-2.5">
+                        {/* Quick presets + manual % */}
+                        <div className="flex items-center gap-1">
+                          {[10, 15, 20].map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() =>
+                                setCatDiscountDrafts((prev) => ({
+                                  ...prev,
+                                  [cat.id]: {...draft, percentText: String(pct)},
+                                }))
+                              }
+                              className={`h-8 rounded-md px-2 font-mono text-[11px] font-semibold transition-all active:scale-[0.95] ${
+                                Number(draft.percentText) === pct
+                                  ? 'bg-[#202124] text-white'
+                                  : 'border border-[#E5E7EB] bg-white text-[#737780] hover:text-[#202124]'
+                              }`}
+                            >
+                              {pct}%
+                            </button>
+                          ))}
+                          <div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-[#D1D5DB] bg-white px-2">
+                            <input
+                              type="number"
+                              min={1}
+                              max={90}
+                              step="0.5"
+                              aria-label={`Discount percent for ${cat.name}`}
+                              value={draft.percentText}
+                              onChange={(e) =>
+                                setCatDiscountDrafts((prev) => ({
+                                  ...prev,
+                                  [cat.id]: {...draft, percentText: e.target.value},
+                                }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSetCategoryDiscount(cat);
+                                }
+                              }}
+                              placeholder="13"
+                              className="w-full bg-transparent font-mono text-xs font-semibold text-[#202124] focus:outline-none"
+                            />
+                            <span className="font-mono text-[11px] font-semibold text-[#737780]">
+                              %
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Multi-Restaurant Picker + All Restaurants */}
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCatDiscountDrafts((prev) => ({
+                                ...prev,
+                                [cat.id]: {...draft, scope: 'ALL'},
+                              }))
+                            }
+                            className={`flex min-h-[34px] w-full items-center justify-between rounded-md border px-2.5 text-[11px] font-semibold transition-all active:scale-[0.98] ${
+                              draft.scope === 'ALL'
+                                ? 'border-[#202124] bg-[#202124] text-white'
+                                : 'border-[#E5E7EB] bg-white text-[#202124] hover:border-[#9AA0A6]'
+                            }`}
+                          >
+                            <span>All Restaurants</span>
+                            {draft.scope === 'ALL' && <Check className="h-3.5 w-3.5" />}
+                          </button>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {outlets.map((o) => {
+                              const isPicked =
+                                draft.scope !== 'ALL' && draft.scope.includes(o.id);
+                              return (
+                                <button
+                                  key={o.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setCatDiscountDrafts((prev) => ({
+                                      ...prev,
+                                      [cat.id]: {
+                                        ...draft,
+                                        scope: toggleOutletInScope(draft.scope, o.id),
+                                      },
+                                    }))
+                                  }
+                                  className={`inline-flex min-h-[34px] items-center gap-1 rounded-md border px-2.5 text-[11px] font-medium transition-all active:scale-[0.96] ${
+                                    isPicked
+                                      ? 'border-[#E85D35] bg-[#FFF4F0] text-[#E85D35]'
+                                      : 'border-[#E5E7EB] bg-white text-[#737780] hover:text-[#202124]'
+                                  }`}
+                                >
+                                  {isPicked && <Check className="h-3 w-3" />}
+                                  <span>{o.name}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Set Action */}
+                        <button
+                          type="button"
+                          onClick={() => handleSetCategoryDiscount(cat)}
+                          className="flex min-h-[38px] w-full items-center justify-center rounded-lg bg-[#E85D35] text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98]"
+                        >
+                          Set Discount
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Right: Dish Table with Effective Price, Scoped Discounts, Tax, & Dynamic Outlet Toggles */}
+        <div className="min-w-0 flex-1 overflow-auto dine-scroll">
+          <table className="w-full min-w-[700px] border-collapse text-left">
+            <thead className="sticky top-0 z-10 border-b border-[#E5E7EB] bg-[#F5F6F8] text-xs font-semibold text-[#737780]">
+              <tr>
+                <th className="py-3 pl-5 pr-3">Dish</th>
+                <th className="px-3 py-3 text-right">Price ({previewOutletName})</th>
+                <th className="px-3 py-3 text-right">Tax</th>
+                <th className="px-3 py-3 text-center">Global</th>
+                {outlets.map((o) => (
+                  <th key={o.id} className="px-3 py-3 text-center whitespace-nowrap">
+                    {o.name}
+                  </th>
+                ))}
+                <th className="py-3 pl-3 pr-5 text-right">Edit</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#ECEEF2] text-sm">
+              {items.map((item) => {
+                const cat = categories.find((c) => c.id === item.categoryId);
+                const catDisabled = !cat?.isActive;
+                const pricing = operationsStore.getEffectiveItemPricing(
+                  item.id,
+                  effectivePreviewOutletId,
+                );
+
+                return (
+                  <tr key={item.id} className="bg-white hover:bg-[#F5F6F8]/60">
+                    <td className="py-3 pl-5 pr-3">
+                      <div className="flex items-center gap-3">
+                        <DishImage
+                          src={item.imageUrl}
+                          alt={item.name}
+                          disabled={!item.isActive || catDisabled}
+                          className="h-11 w-14 shrink-0 rounded-lg border border-[#E5E7EB]"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`h-2.5 w-2.5 shrink-0 rounded-xs border ${
+                                item.isVeg
+                                  ? 'border-[#1E8E5A] bg-[#1E8E5A]/20'
+                                  : 'border-[#E85D35] bg-[#E85D35]/20'
+                              }`}
+                            />
+                            <span
+                              className={`truncate font-semibold ${
+                                item.isActive && !catDisabled
+                                  ? 'text-[#202124]'
+                                  : 'text-[#9AA0A6] line-through'
+                              }`}
+                            >
+                              {item.name}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#737780]">
+                            <span>{cat?.name}</span>
+                            {item.discountPercent > 0 && (
+                              <span className="rounded bg-[#FFF4F0] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#E85D35]">
+                                Dish -{item.discountPercent}% ({formatScopeLabel(item.discountScope)})
+                              </span>
+                            )}
+                            {item.discountPercent === 0 && cat && cat.discountPercent > 0 && (
+                              <span className="rounded bg-[#F5F6F8] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#202124]">
+                                Cat -{cat.discountPercent}% ({formatScopeLabel(cat.discountScope)})
+                              </span>
+                            )}
+                            {catDisabled && <span className="text-[#E85D35]">· Category off</span>}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="px-3 py-3.5 text-right font-mono tabular-nums whitespace-nowrap">
+                      {pricing.discountPercent > 0 ? (
+                        <div className="flex flex-col items-end">
+                          <span className="font-bold text-[#1E8E5A]">
+                            {formatINR(pricing.effectivePrice)}
+                          </span>
+                          <span className="text-[11px] text-[#9AA0A6] line-through">
+                            {formatINR(pricing.basePrice)}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="font-semibold text-[#202124]">
+                          {formatINR(item.basePrice)}
+                        </span>
+                      )}
+                    </td>
+
+                    <td className="px-3 py-3.5 text-right font-mono text-xs text-[#737780] tabular-nums">
+                      {item.gstRate}%
+                    </td>
+
+                    <td className="px-3 py-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleItemGlobal(item)}
+                        className={`min-h-[40px] min-w-[66px] rounded-lg border px-3 text-xs font-semibold transition-all active:scale-[0.96] ${
+                          item.isActive
+                            ? 'border-[#B7E4CC] bg-[#F4FBF7] text-[#156D44]'
+                            : 'border-[#F5C3B3] bg-[#FFF4F0] text-[#B84220]'
+                        }`}
+                      >
+                        {item.isActive ? 'Active' : 'Disabled'}
+                      </button>
+                    </td>
+
+                    {outlets.map((o) => {
+                      const isAvailable = Boolean(item.outletAvailability[o.id]);
+                      return (
+                        <td key={o.id} className="px-3 py-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleOutletAvailability(item, o.id, o.name)}
+                            className={`min-h-[40px] min-w-[52px] rounded-lg border px-3 text-xs font-medium transition-all active:scale-[0.96] ${
+                              isAvailable
+                                ? 'border-[#202124] bg-[#202124] text-white'
+                                : 'border-[#E5E7EB] bg-white text-[#737780]'
+                            }`}
+                          >
+                            {isAvailable ? 'On' : 'Off'}
+                          </button>
+                        </td>
+                      );
+                    })}
+
+                    <td className="py-3 pl-3 pr-5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(item)}
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#737780] transition-all hover:bg-[#F5F6F8] hover:text-[#202124] active:scale-[0.95]"
+                        aria-label={`Edit ${item.name}`}
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add / Edit Dish Modal */}
+      {(editingItem || isAddModalOpen) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#202124]/45 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveDish}
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-xl dine-scroll"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#202124]">
+                {editingItem ? `Edit ${editingItem.name}` : 'Add New Menu Dish'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingItem(null);
+                  setIsAddModalOpen(false);
+                }}
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-[#737780] hover:bg-[#F5F6F8]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3.5">
+              {/* Shared Dish Photo */}
+              <div className="rounded-xl border border-[#E5E7EB] bg-[#F5F6F8]/60 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#202124]">
+                    <ImagePlus className="h-3.5 w-3.5 text-[#E85D35]" />
+                    Dish Photo
+                  </span>
+                  <span className="text-[11px] text-[#737780]">Shared across all outlets</span>
+                </div>
+
+                <div className="mt-2.5 flex items-start gap-3">
+                  <DishImage
+                    src={dishImageUrl}
+                    alt={dishName || 'Dish preview'}
+                    className="h-20 w-28 shrink-0 rounded-lg border border-[#E5E7EB] bg-white"
+                  />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleImageFileSelect}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8]"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        Upload Image
+                      </button>
+                      {dishImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDishImageUrl('');
+                            setImageError(null);
+                            if (fileInputRef.current) fileInputRef.current.value = '';
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#737780] hover:border-[#F5C3B3] hover:text-[#E85D35]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remove
+                        </button>
+                      )}
+                    </div>
+
+                    <input
+                      type="text"
+                      value={dishImageUrl}
+                      onChange={(e) => {
+                        setDishImageUrl(e.target.value);
+                        setImageError(null);
+                      }}
+                      placeholder="Or paste image URL (https://...)"
+                      className="h-8 w-full rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:outline-none"
+                    />
+                  </div>
+                </div>
+                {imageError && (
+                  <p className="mt-1.5 text-[11px] font-medium text-[#E85D35]">{imageError}</p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#202124]">Dish Name</label>
+                <input
+                  type="text"
+                  required
+                  value={dishName}
+                  onChange={(e) => setDishName(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-[#D1D5DB] px-3 text-sm focus:border-[#E85D35] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#202124]">Category</label>
+                <select
+                  value={dishCat}
+                  onChange={(e) => setDishCat(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 text-sm focus:border-[#E85D35] focus:outline-none"
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#202124]">
+                    Base Price (₹, tax excl.)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    step="1"
+                    value={dishPrice}
+                    onChange={(e) => setDishPrice(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-[#D1D5DB] px-3 font-mono text-sm focus:border-[#E85D35] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#202124]">
+                    Tax Rate (%)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    max={28}
+                    step="0.5"
+                    value={dishGst}
+                    onChange={(e) => setDishGst(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-lg border border-[#D1D5DB] px-3 font-mono text-sm focus:border-[#E85D35] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Dish Discount: Off / On -> Manual % + Multi-Restaurant / All Restaurants */}
+              <div className="rounded-xl border border-[#E5E7EB] bg-[#F5F6F8]/70 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#202124]">
+                      <Percent className="h-3.5 w-3.5 text-[#E85D35]" />
+                      Dish Discount
+                    </span>
+                    {dishDiscountEnabled && Number(dishDiscount) > 0 && (
+                      <span className="font-mono text-xs font-bold text-[#1E8E5A] tabular-nums">
+                        {formatINR(modalPreviewPrice)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="inline-flex rounded-lg border border-[#E5E7EB] bg-white p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setDishDiscountEnabled(false)}
+                      className={`h-8 min-w-[46px] rounded-md px-2.5 text-xs font-semibold transition-all ${
+                        !dishDiscountEnabled
+                          ? 'bg-[#202124] text-white'
+                          : 'text-[#737780] hover:text-[#202124]'
+                      }`}
+                    >
+                      Off
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDishDiscountEnabled(true);
+                        if (!dishDiscount || Number(dishDiscount) <= 0) {
+                          setDishDiscount('10');
+                        }
+                      }}
+                      className={`h-8 min-w-[46px] rounded-md px-2.5 text-xs font-semibold transition-all ${
+                        dishDiscountEnabled
+                          ? 'bg-[#1E8E5A] text-white'
+                          : 'text-[#737780] hover:text-[#202124]'
+                      }`}
+                    >
+                      On
+                    </button>
+                  </div>
+                </div>
+
+                {dishDiscountEnabled && (
+                  <div className="mt-3 space-y-3 border-t border-[#E5E7EB] pt-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#737780]">
+                        Discount Percentage
+                      </label>
+                      <div className="mt-1.5 flex items-center gap-1.5">
+                        {[10, 15, 20].map((pct) => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => setDishDiscount(String(pct))}
+                            className={`h-10 min-w-[48px] rounded-lg px-2.5 font-mono text-xs font-semibold transition-all active:scale-[0.95] ${
+                              Number(dishDiscount) === pct
+                                ? 'bg-[#202124] text-white'
+                                : 'border border-[#D1D5DB] bg-white text-[#737780] hover:text-[#202124]'
+                            }`}
+                          >
+                            {pct}%
+                          </button>
+                        ))}
+                        <div className="flex h-10 flex-1 items-center rounded-lg border border-[#D1D5DB] bg-white px-3">
+                          <input
+                            type="number"
+                            min={1}
+                            max={90}
+                            step="0.5"
+                            value={dishDiscount}
+                            onChange={(e) => setDishDiscount(e.target.value)}
+                            placeholder="e.g. 13"
+                            className="w-full bg-transparent font-mono text-sm font-semibold text-[#202124] focus:outline-none"
+                          />
+                          <span className="font-mono text-xs font-semibold text-[#737780]">%</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#737780]">
+                        Apply On Restaurants
+                      </label>
+                      <div className="mt-1.5 space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setDishDiscountScope('ALL')}
+                          className={`flex min-h-[38px] w-full items-center justify-between rounded-lg border px-3 text-xs font-semibold transition-all active:scale-[0.98] ${
+                            dishDiscountScope === 'ALL'
+                              ? 'border-[#202124] bg-[#202124] text-white'
+                              : 'border-[#D1D5DB] bg-white text-[#202124] hover:border-[#9AA0A6]'
+                          }`}
+                        >
+                          <span>All Restaurants</span>
+                          {dishDiscountScope === 'ALL' && <Check className="h-4 w-4" />}
+                        </button>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {outlets.map((o) => {
+                            const isPicked =
+                              dishDiscountScope !== 'ALL' && dishDiscountScope.includes(o.id);
+                            return (
+                              <button
+                                key={o.id}
+                                type="button"
+                                onClick={() =>
+                                  setDishDiscountScope((prev) => toggleOutletInScope(prev, o.id))
+                                }
+                                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-all active:scale-[0.96] ${
+                                  isPicked
+                                    ? 'border-[#E85D35] bg-[#FFF4F0] text-[#E85D35]'
+                                    : 'border-[#D1D5DB] bg-white text-[#737780] hover:text-[#202124]'
+                                }`}
+                              >
+                                {isPicked && <Check className="h-3.5 w-3.5" />}
+                                <span>{o.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] text-[#737780]">
+                      Applies to new order items only. Earlier KOTs keep their original price.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#202124]">Description</label>
+                <textarea
+                  rows={2}
+                  value={dishDesc}
+                  onChange={(e) => setDishDesc(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2 text-sm focus:border-[#E85D35] focus:outline-none"
+                />
+              </div>
+
+              {!editingItem && (
+                <label className="flex items-center gap-2 text-xs font-medium text-[#202124]">
+                  <input
+                    type="checkbox"
+                    checked={dishVeg}
+                    onChange={(e) => setDishVeg(e.target.checked)}
+                    className="h-4 w-4 accent-[#1E8E5A]"
+                  />
+                  Vegetarian dish
+                </label>
+              )}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingItem(null);
+                  setIsAddModalOpen(false);
+                }}
+                className="min-h-[42px] rounded-lg border border-[#D1D5DB] px-4 text-xs font-medium text-[#202124]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="min-h-[42px] rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28]"
+              >
+                {editingItem ? 'Save Changes' : 'Create Dish'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

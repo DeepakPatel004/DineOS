@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #FFFFFF;
+  --color-surface: #F5F6F8;
+  --color-surface-hover: #ECEEF2;
+  --color-border-hairline: #E5E7EB;
+  --color-border-strong: #D1D5DB;
+
+  --color-ink: #202124;
+  --color-ink-muted: #737780;
+  --color-ink-subtle: #9AA0A6;
+
+  --color-accent: #E85D35;
+  --color-accent-hover: #D44E28;
+  --color-accent-soft: #FFF4F0;
+  --color-accent-border: #F5C3B3;
+
+  --color-status-available: #1E8E5A;
+  --color-status-available-soft: #F4FBF7;
+  --color-status-available-border: #B7E4CC;
+
+  --color-status-occupied: #E85D35;
+  --color-status-occupied-soft: #FFF4F0;
+  --color-status-occupied-border: #F5C3B3;
+
+  --color-status-billing: #C97A10;
+  --color-status-billing-soft: #FFF9ED;
+  --color-status-billing-border: #F3D49B;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  input,
+  select {
+    touch-action: manipulation;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle architectural floor dot grid for the SVG canvas */
+.floor-canvas-bg {
+  background-color: #F5F6F8;
+  background-image: radial-gradient(#D8DCE3 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Clean custom scrollbars for internal drawers and list tables */
+.dine-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.dine-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.dine-scroll::-webkit-scrollbar-thumb {
+  background: #D5D9E0;
+  border-radius: 3px;
+}
+.dine-scroll::-webkit-scrollbar-thumb:hover {
+  background: #B8BEC8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

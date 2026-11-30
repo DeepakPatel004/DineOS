@@ -1,0 +1,365 @@
+export function createInventoryRepo(dbPool) {
+  return {
+    async listOutletStock(db, { brandId, outletId, onlyLowStock = false, search }) {
+      const params = [brandId];
+      const filters = ['v.brand_id = $1', 'v.ingredient_active = TRUE'];
+
+      if (outletId) {
+        params.push(outletId);
+        filters.push(`v.outlet_id = $${params.length}`);
+      }
+      if (onlyLowStock) {
+        filters.push('v.is_low_stock = TRUE');
+      }
+      if (search) {
+        params.push(`%${search}%`);
+        filters.push(`v.ingredient_name ILIKE $${params.length}`);
+      }
+
+      const { rows } = await db.query(
+        `SELECT
+           v.outlet_id,
+           o.name AS outlet_name,
+           o.code AS outlet_code,
+           v.brand_id,
+           v.ingredient_id,
+           v.ingredient_name,
+           v.base_unit,
+           v.low_stock_threshold,
+           v.balance,
+           v.is_low_stock,
+           v.updated_at
+         FROM v_outlet_stock v
+         JOIN outlet o ON o.id = v.outlet_id
+         WHERE ${filters.join(' AND ')}
+         ORDER BY o.code ASC, v.ingredient_name ASC`,
+        params
+      );
+      return rows;
+    },
+
+    async listIngredients(db, { brandId, includeInactive = false, search }) {
+      const params = [brandId];
+      const filters = ['i.brand_id = $1'];
+      if (!includeInactive) {
+        filters.push('i.is_active = TRUE');
+      }
+      if (search) {
+        params.push(`%${search}%`);
+        filters.push(`i.name ILIKE $${params.length}`);
+      }
+
+      const { rows } = await db.query(
+        `SELECT
+           i.id,
+           i.brand_id,
+           i.name,
+           i.base_unit,
+           i.low_stock_threshold,
+           i.is_active,
+           i.created_at,
+           i.updated_at,
+           COALESCE(
+             (SELECT jsonb_object_agg(o.id::text, COALESCE(oib.balance, 0))
+              FROM outlet o
+              LEFT JOIN outlet_inventory_balance oib
+                ON oib.outlet_id = o.id AND oib.ingredient_id = i.id
+              WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
+             '{}'::jsonb
+           ) AS outlet_balances
+         FROM ingredient i
+         WHERE ${filters.join(' AND ')}
+         ORDER BY i.name ASC`,
+        params
+      );
+      return rows;
+    },
+
+    async findIngredientByIdInBrand(client, ingredientId, brandId) {
+      const { rows } = await client.query(
+        `SELECT
+           i.id,
+           i.brand_id,
+           i.name,
+           i.base_unit,
+           i.low_stock_threshold,
+           i.is_active,
+           i.created_at,
+           i.updated_at,
+           COALESCE(
+             (SELECT jsonb_object_agg(o.id::text, COALESCE(oib.balance, 0))
+              FROM outlet o
+              LEFT JOIN outlet_inventory_balance oib
+                ON oib.outlet_id = o.id AND oib.ingredient_id = i.id
+              WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
+             '{}'::jsonb
+           ) AS outlet_balances
+         FROM ingredient i
+         WHERE i.id = $1 AND i.brand_id = $2`,
+        [ingredientId, brandId]
+      );
+      return rows[0] || null;
+    },
+
+    async findActiveOutletsInBrand(client, brandId, outletIds) {
+      if (!outletIds || outletIds.length === 0) return [];
+      const { rows } = await client.query(
+        'SELECT id FROM outlet WHERE brand_id = $1 AND id = ANY($2::uuid[]) AND is_active = TRUE',
+        [brandId, outletIds]
+      );
+      return rows.map((r) => r.id);
+    },
+
+    async listAllActiveBrandOutlets(client, brandId) {
+      const { rows } = await client.query(
+        'SELECT id FROM outlet WHERE brand_id = $1 AND is_active = TRUE',
+        [brandId]
+      );
+      return rows.map((r) => r.id);
+    },
+
+    async insertIngredient(client, { brandId, name, baseUnit, lowStockThreshold, isActive }) {
+      const { rows } = await client.query(
+        `INSERT INTO ingredient (brand_id, name, base_unit, low_stock_threshold, is_active)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id`,
+        [brandId, name, baseUnit, lowStockThreshold, isActive]
+      );
+      return rows[0].id;
+    },
+
+    async ensureZeroBalanceRows(client, ingredientId, outletIds) {
+      if (outletIds.length === 0) return;
+      await client.query(
+        `INSERT INTO outlet_inventory_balance (outlet_id, ingredient_id, balance)
+         SELECT oid, $1, 0
+         FROM UNNEST($2::uuid[]) AS oid
+         ON CONFLICT (outlet_id, ingredient_id) DO NOTHING`,
+        [ingredientId, outletIds]
+      );
+    },
+
+    async updateIngredient(client, ingredientId, brandId, fields) {
+      const sets = [];
+      const params = [];
+      let idx = 1;
+
+      if (fields.name !== undefined) {
+        sets.push(`name = $${idx++}`);
+        params.push(fields.name);
+      }
+      if (fields.baseUnit !== undefined) {
+        sets.push(`base_unit = $${idx++}`);
+        params.push(fields.baseUnit);
+      }
+      if (fields.lowStockThreshold !== undefined) {
+        sets.push(`low_stock_threshold = $${idx++}`);
+        params.push(fields.lowStockThreshold);
+      }
+      if (fields.isActive !== undefined) {
+        sets.push(`is_active = $${idx++}`);
+        params.push(fields.isActive);
+      }
+
+      if (sets.length === 0) return true;
+
+      params.push(ingredientId, brandId);
+      const { rowCount } = await client.query(
+        `UPDATE ingredient
+         SET ${sets.join(', ')}
+         WHERE id = $${idx++} AND brand_id = $${idx}`,
+        params
+      );
+      return rowCount > 0;
+    },
+
+    async lockBalanceRow(client, outletId, ingredientId) {
+      await client.query(
+        `INSERT INTO outlet_inventory_balance (outlet_id, ingredient_id, balance)
+         VALUES ($1, $2, 0)
+         ON CONFLICT (outlet_id, ingredient_id) DO NOTHING`,
+        [outletId, ingredientId]
+      );
+      const { rows } = await client.query(
+        `SELECT balance
+         FROM outlet_inventory_balance
+         WHERE outlet_id = $1 AND ingredient_id = $2
+         FOR UPDATE`,
+        [outletId, ingredientId]
+      );
+      return rows[0] ? rows[0].balance : '0';
+    },
+
+    async insertMovement(client, { outletId, ingredientId, movementType, quantityDelta, reason, createdBy }) {
+      const { rows } = await client.query(
+        `INSERT INTO inventory_movement (
+           outlet_id, ingredient_id, movement_type, quantity_delta, reason, created_by
+         )
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, outlet_id, ingredient_id, movement_type, quantity_delta, reason, created_at`,
+        [outletId, ingredientId, movementType, quantityDelta, reason, createdBy]
+      );
+      return rows[0];
+    },
+
+    async getOutletStockItem(client, outletId, ingredientId) {
+      const { rows } = await client.query(
+        `SELECT
+           v.outlet_id,
+           o.name AS outlet_name,
+           o.code AS outlet_code,
+           v.brand_id,
+           v.ingredient_id,
+           v.ingredient_name,
+           v.base_unit,
+           v.low_stock_threshold,
+           v.balance,
+           v.is_low_stock,
+           v.updated_at
+         FROM v_outlet_stock v
+         JOIN outlet o ON o.id = v.outlet_id
+         WHERE v.outlet_id = $1 AND v.ingredient_id = $2`,
+        [outletId, ingredientId]
+      );
+      return rows[0] || null;
+    },
+
+    async listLedger(db, { brandId, outletId, ingredientId, movementType, limit = 100 }) {
+      const params = [brandId];
+      const filters = ['o.brand_id = $1'];
+
+      if (outletId) {
+        params.push(outletId);
+        filters.push(`im.outlet_id = $${params.length}`);
+      }
+      if (ingredientId) {
+        params.push(ingredientId);
+        filters.push(`im.ingredient_id = $${params.length}`);
+      }
+      if (movementType) {
+        params.push(movementType);
+        filters.push(`im.movement_type = $${params.length}`);
+      }
+
+      params.push(limit);
+      const { rows } = await db.query(
+        `SELECT
+           im.id,
+           im.outlet_id,
+           o.name AS outlet_name,
+           o.code AS outlet_code,
+           im.ingredient_id,
+           i.name AS ingredient_name,
+           i.base_unit,
+           im.movement_type,
+           im.quantity_delta,
+           im.reason,
+           im.kot_id,
+           k.kot_number,
+           im.cancellation_id,
+           COALESCE(u.full_name, 'System') AS actor_name,
+           im.created_at
+         FROM inventory_movement im
+         JOIN outlet o ON o.id = im.outlet_id
+         JOIN ingredient i ON i.id = im.ingredient_id
+         LEFT JOIN kot k ON k.id = im.kot_id
+         LEFT JOIN app_user u ON u.id = im.created_by
+         WHERE ${filters.join(' AND ')}
+         ORDER BY im.created_at DESC, im.id DESC
+         LIMIT $${params.length}`,
+        params
+      );
+      return rows;
+    },
+
+    async findMenuItemInBrand(client, menuItemId, brandId) {
+      const { rows } = await client.query(
+        'SELECT id, name FROM menu_item WHERE id = $1 AND brand_id = $2',
+        [menuItemId, brandId]
+      );
+      return rows[0] || null;
+    },
+
+    async getRecipeByMenuItem(db, menuItemId) {
+      const { rows } = await db.query(
+        `SELECT
+           rc.id,
+           rc.menu_item_id,
+           rc.ingredient_id,
+           i.name AS ingredient_name,
+           i.base_unit,
+           rc.quantity_per_unit
+         FROM recipe_component rc
+         JOIN ingredient i ON i.id = rc.ingredient_id
+         WHERE rc.menu_item_id = $1
+         ORDER BY i.name ASC`,
+        [menuItemId]
+      );
+      return rows;
+    },
+
+    async listAllRecipesInBrand(db, brandId) {
+      const { rows } = await db.query(
+        `SELECT
+           rc.menu_item_id,
+           mi.name AS menu_item_name,
+           rc.ingredient_id,
+           i.name AS ingredient_name,
+           i.base_unit,
+           rc.quantity_per_unit
+         FROM recipe_component rc
+         JOIN menu_item mi ON mi.id = rc.menu_item_id
+         JOIN ingredient i ON i.id = rc.ingredient_id
+         WHERE rc.brand_id = $1
+         ORDER BY mi.name ASC, i.name ASC`,
+        [brandId]
+      );
+      return rows;
+    },
+
+    async verifyIngredientsInBrand(client, brandId, ingredientIds) {
+      if (ingredientIds.length === 0) return [];
+      const { rows } = await client.query(
+        'SELECT id FROM ingredient WHERE brand_id = $1 AND id = ANY($2::uuid[]) AND is_active = TRUE',
+        [brandId, ingredientIds]
+      );
+      return rows.map((r) => r.id);
+    },
+
+    async replaceRecipe(client, { brandId, menuItemId, components }) {
+      await client.query('DELETE FROM recipe_component WHERE menu_item_id = $1', [menuItemId]);
+      if (components.length === 0) return;
+
+      await client.query(
+        `INSERT INTO recipe_component (brand_id, menu_item_id, ingredient_id, quantity_per_unit)
+         SELECT $1, $2, u.ingredient_id, u.qty
+         FROM UNNEST($3::uuid[], $4::numeric[]) AS u(ingredient_id, qty)`,
+        [
+          brandId,
+          menuItemId,
+          components.map((c) => c.ingredientId),
+          components.map((c) => c.quantityPerUnit),
+        ]
+      );
+    },
+
+    async getInventoryReconciliation(db, brandId) {
+      const { rows } = await db.query(
+        `SELECT r.*
+         FROM v_inventory_reconciliation r
+         JOIN outlet o ON o.id = r.outlet_id
+         WHERE o.brand_id = $1`,
+        [brandId]
+      );
+      return rows;
+    },
+
+    async writeAuditLog(client, { brandId, outletId = null, actorUserId, action, entityType, entityId = null, metadata = {} }) {
+      await client.query(
+        `INSERT INTO audit_log (brand_id, outlet_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [brandId, outletId, actorUserId, action, entityType, entityId, JSON.stringify(metadata)]
+      );
+    },
+  };
+}

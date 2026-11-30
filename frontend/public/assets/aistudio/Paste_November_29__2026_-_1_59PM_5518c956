@@ -1,0 +1,2114 @@
+You're right to rethink the entire frontend before generating more screens. I reread the **DineOS assignment PDF and your candidate working document**, including the role boundaries, stock timing, cancellation, billing, inventory, and testing rules.
+
+**We should design the frontend around the three actual operational roles in the assignment, not a generic restaurant dashboard.**
+
+The assignment defines these three roles:
+
+1. **Brand Admin** — manages the entire brand across Chandigarh and Mohali.
+2. **Outlet Staff** — operates POS and transactions only for their assigned outlet.
+3. **Kitchen Staff** — operates that outlet's kitchen display and preparation workflow.
+
+The frontend must respect the backend's permissions. Hiding buttons alone is not authorization.&#x20;
+
+RevoDataLabs_DineOS_Candidate_Assignment_Revised.pdf
+
+
+
+# **1. The overall DineOS frontend**
+
+Design the UI as three distinct workspaces with shared visual design, rather than showing every feature to every user.
+
+[Restaurant Management - Admin Dashboard by wincasoft for Wincasoft Official on Dribbble](https://images.openai.com/static-rsc-4/d0T1c9gqgt9T21iz10Qj06ii9xPaB31QZp61fd4SrF_1nfdYuUJBP6VPrqVfb-17sEVP9X6Vcfdgg_pQoBPWGV_Q_dTny8CYGP-qLeBM5bZWeubmmDh8AGKPaevuHJSGjZTNxv77I9_4NiY8HFF0CPb3uVdRbg6iGvTH0phRA6w?purpose=inline)
+
+**Brand Admin Workspace**
+
+Brand-wide management, outlet comparison, menu, staff, recipes, stock, tables, taxes and reporting.
+
+[Restaurant POS Software India | Billing, Inventory, KDS & QR Ordering | MiRestro](https://images.openai.com/static-rsc-4/u0D_81fuhN1zFsllYnrslMmSJdwBiN8ycBYjRLAIrGwDVhSlMDuGXKcrgL0nBuL144SpFjv2cvL64TQ0ygxX2evT-LN8hPPVxWzZsUG1mHpdiFa4gHLgwpnN4ZHc6vlPcQMEQnEdt8QFEWc72hNJM-KqANlljfpx2NhhxYFQq4o?purpose=inline)
+
+**Outlet Staff Workspace**
+
+Fast table service, order taking, KOT submission, active orders, bill and payment.
+
+[BPA Kitchen Display System | Streamline Restaurant Orders & Operations](https://images.openai.com/static-rsc-4/yLPb6TeawhSVvQ_5rmXVTz4zabv_NmJae-fO1gQzo1bte2Mck9wQMWL8PIVl8a42Afh0A3LuaG9Nx1y2YHjEF5sRMzNmEtgXUBIIK_9r2FRU5Gg8eG3306sRZt-Bl3GFtyQkK0dlFrl1QNZ0yEy2F4Sld72u319NYkDrZZCYtkc?purpose=inline)
+
+**Kitchen Staff Workspace**
+
+Kitchen tickets, preparation queues, item notes, preparation status and readiness.
+
+# **2. Role one — Brand Admin**
+
+The owner/manager's central control panel
+
+Brand Admin must be able to manage the brand and both outlets from a single interface, without entering the waiter workflow for routine management.
+
+## **Admin navigation**
+
+**DineOS · Brand Admin**
+
+1\.  Overview
+
+2\.  Outlets
+
+3\.  Menu & Categories
+
+4\.  Dish Images
+
+5\.  Discounts & Pricing
+
+6\.  Staff & Roles
+
+7\.  Floor & Tables
+
+8\.  Ingredients & Stock
+
+9\.  Recipes
+
+10\.  Tax & Billing Settings
+
+11\.  Reports
+
+12\.  Audit History
+
+## **A. Admin overview**
+
+[Restaurant Management Software – Dashboard Design by Sohan Talukder for Olack - UI/UX & Product Agency on Dribbble](https://images.openai.com/static-rsc-4/F3nU07T3TKAfuhcGU3DyGYeBG3euzqlHNa6AasZIIX1aQAt8mRMKp6h6fYstjZffuZ9uZAWyNRVucjLhD4m9sUDzYZs920Hu2YJ5fc1b6WrT6Uo890LH7vi8Ve2QrOX07u4y0xXQ9Rq6WsNkegr_JFH4bMqMflWFCjYhwOM9sGA?purpose=inline)
+
+Admin lands on a clean dashboard, not an overcrowded CRUD screen.
+
+### **Dashboard widgets**
+
+- Total collected revenue
+- Chandigarh revenue
+- Mohali revenue
+- Closed orders
+- Average order value
+- Cash / UPI / Card breakdown
+- Active orders
+- Pending kitchen tickets
+- Low-stock ingredients
+- Outlet comparison
+- Revenue by day
+
+Important: Revenue here should mean collected payment records, not merely the value of orders created.
+
+### **Filters**
+
+- Today
+- Yesterday
+- Last 7 days
+- Custom date range
+- Chandigarh
+- Mohali
+- All outlets
+
+## **B. Outlet management**
+
+Admin can select:
+
+- All Outlets
+- Chandigarh
+- Mohali
+
+Each outlet has:
+
+- Outlet name and address
+- Active/inactive status
+- Seating configuration
+- Staff assigned
+- Outlet-specific item availability
+- Stock
+- Live operational status
+
+Switching outlets in Admin changes the management context. It should never accidentally change an active transaction or grant permissions to outlet staff.
+
+## **C. Menu management — central menu**
+
+[Restaurant POS System - Manage Dishes by Suhayel Ahmed Nasim on Dribbble](https://images.openai.com/static-rsc-4/Zl_IQh6QYc7AY0NLjZqhkGGJdWZWnxTDL6CwyepFS3xT16LqnevF6uTsULCN4KjAXWogQ6lr9nr11sRv-lF3KHAojpn5DQzl9m-q4hejq1vkjE38IGicgk7CnJftyomLAC8SyvsyJ9CP4UJ9dGwzG1UFA1Tw06D02f1cjgmgHYE?purpose=inline)
+
+[Sol Viduce — ERP para hostelería | TPV, caja y analítica en tiempo real](https://images.openai.com/static-rsc-4/lhW5xpo03wY17IgZuGwo0L1im-bCDdTVPYOi8NGDwPPRc2YsongUysWxJbjEg3cCSTM4dB0WKW5WdT-cmHBd1xfjNmFIhLtzmQqFsDiOWjV6AqMP7cP6f3G4gIqAoCd31ycoZweCs0KZT5XVbhbghy9RQG4JOpQrIAdwtmL0ui0?purpose=inline)
+
+[Cheseto Restaurant POS App - Settings by Alfian Ramadhan for Agensip - Startup MVP Design Partner on Dribbble](https://images.openai.com/static-rsc-4/2uYXmemdLREg1dTioNfZPIQ836JtlRoCm_-9cpbI3oZc-h8Si00C6ENu9WeySeQSA28P-J1wHM7y6_TIyRp0L5mz9V5t37JaIjlt_xCE5Yp2bRjAOxExn19EEgtw2pezX_qd-xT1uLfYU624tVbjtqRthYuKUIm1lMKqKFpOZoM?purpose=inline)
+
+11
+
+This is a major admin screen.
+
+Admin manages a shared master menu across the brand.
+
+### **Menu categories**
+
+Seed these categories initially:
+
+| Category  | Example               |
+| --------- | --------------------- |
+| Pizza     | Margherita, Farmhouse |
+| Burgers   | Classic Burger        |
+| Pasta     | Alfredo Pasta         |
+| Starters  | Garlic Bread          |
+| Beverages | Cold Coffee           |
+
+Admin can:
+
+- Create category
+- Rename category
+- Change category order
+- Upload category image, optionally
+- Disable category
+- Enable category
+- Apply category discount
+- See items inside category
+
+Disabling a category
+
+If Pizza is disabled:
+
+- All pizzas stop appearing as orderable items in the affected outlet(s).
+- The existing order history remains intact.
+- Already submitted KOTs remain intact.
+- The frontend clearly displays why items are unavailable.
+- Admin can re-enable the category.
+
+The frontend should offer category-level controls with a clear scope:
+
+- All outlets
+- Chandigarh only
+- Mohali only
+
+The assignment's category master is centrally managed, but item availability is outlet-specific. Do not invent outlet-specific category master copies.
+
+## **D. Menu item management**
+
+[Restaurant Menu Management System | Menu Management Software](https://images.openai.com/static-rsc-4/vUo81Y5i9eWlz5pDl0P6Z4SGZTO23CJO_wpwIEhqayHa_uRvqsisIMTxRdp10y8oDfz6G3ZK15vtvBQUhZy8w0fvcq7hsDBKg33Yr85x_P0-g_IM-PCnM_C6jjI5svhcsMGMS4nQProl94IZPlewYoxwyb3KHJlJA7UYOlmU59E?purpose=inline)
+
+[Restaurant Dashboard by Tajrin Nahar on Dribbble](https://images.openai.com/static-rsc-4/XGAAHSFA4rhsvKyd8xTZixJ-2Sg1EPk9W0V9uuA8renArLYMRStyZbyhOs2xdoLbUPdL2IWf58QcOBnOpHgsbp5PSv6DNiQKOPrOoZYxNS4bNIalaxrC5eqQ8BA8bjbHR0tEJ14azERj5_hUVMzjyqWzmanD0EHMyJTETkH144I?purpose=inline)
+
+[Poster POS — Edit Product Design 🥐 by Taras Bondarenko on Dribbble](https://images.openai.com/static-rsc-4/j1rwQONN1eTRTP1EPZFm92Uzhi1q08ot5T0oT6fPUlMYPmp26vXJTVkePtCHNx3ou_EI9hPdoR0wGuZnrM1z-lWCrQHzlakkx26f0p9t-_1_c55uie1h8-wwFUurpSJyA-6Gm1C71_ujDrrWyCG4NFSPYdl29tDw-tyvruL9r2A?purpose=inline)
+
+12
+
+Every menu item should have a dedicated management view.
+
+### **Dish fields**
+
+- Dish name
+- Description
+- Category
+- Price
+- Tax rate
+- Dish photo
+- Active/inactive
+- Availability in Chandigarh
+- Availability in Mohali
+- Recipe configured indicator
+- Ingredient usage summary
+
+### **Admin actions**
+
+- Add dish
+- Edit dish
+- Change price
+- Change tax rate
+- Upload/change photo
+- Disable dish
+- Enable dish
+- Change category
+- Enable/disable at Chandigarh
+- Enable/disable at Mohali
+- View recipe
+- Apply discount
+
+### **Dish image system**
+
+Images are centrally managed as part of the menu master.
+
+Admin should be able to:
+
+1. Open a dish.
+2. Upload or select an image.
+3. Preview the image.
+4. Save it.
+5. Have that same master image appear in both outlets.
+
+The assignment's menu item has an image URL field. The frontend should use that shared image field, not maintain unrelated dish images per outlet.
+
+Image behavior:
+
+- One master image for the dish.
+- Both outlets display the same image.
+- Image change is reflected on future menu views across both outlets.
+- Historical order records are unaffected.
+- A failed image load uses a clean fallback.
+- Uploading an image does not break the menu if the upload fails.
+
+Actual image upload storage is a backend infrastructure decision. The frontend should use the image-upload API or supported storage workflow, not assume images can simply be saved to PostgreSQL as blobs.
+
+## **E. Discount management**
+
+Admin should have two related but distinct controls.
+
+### **1. Category discounts**
+
+Example:
+
+**Pizza**
+
+Active
+
+Discount
+
+### **15%**
+
+Scope: Chandigarh + Mohali
+
+Example: Farmhouse Pizza
+
+Regular price
+
+₹400
+
+Discount
+
+− ₹60
+
+Displayed effective price
+
+### **₹340**
+
+Admin can:
+
+- Apply percentage discount
+- Apply a fixed discount if the business rules permit it
+- Select category
+- Select outlet scope
+- Enable
+- Disable
+- Preview impact
+
+Assignment boundary: The PDF specifically defines one order-level fixed or percentage discount for billing. It does not explicitly specify promotional category discount rules.
+
+So category promotions should be treated as an additional feature and not silently mixed with the assignment's order-level billing discount. To keep the four-day scope safe, implement category discount UI only if we decide and document its pricing behavior before connecting it to billing.
+
+### **2. Dish-level discount**
+
+If required later:
+
+- Discount on one item
+- Scope
+- Percentage or amount
+- Start/end date if implemented
+- Active state
+
+But don't create a complicated promotional engine. It is unnecessary for the core assignment.
+
+## **F. Staff management**
+
+[Pheromonix: eTIMS Invoicing, Payroll & M-Pesa ERP for Kenyan Small Businesses](https://images.openai.com/static-rsc-4/PRTcFVq70kUicAlgzAjEmB2fmtopuaBYXNalvN3_3AG1AUqfmAG2YcV4CLTAlIomVgMcOD3Tw-g9TXnVa1vlDjjIQonv5uNhnIX8QOVhCwO3sqRioucTz4211DrESwcERmlgbaabbRXypZW5vViVznPqVEqCQfCxDkIO8y_JU7I?purpose=inline)
+
+Admin can:
+
+- Create staff
+- Set name
+- Set email
+- Set password
+- Assign role
+- Assign outlet
+- Activate/deactivate staff
+- View assigned outlet
+- Change assignments
+
+### **Role assignment**
+
+| User      | Role          | Outlet     |
+| --------- | ------------- | ---------- |
+| Manager   | Brand Admin   | Brand-wide |
+| Waiter 1  | Outlet Staff  | Chandigarh |
+| Waiter 2  | Outlet Staff  | Mohali     |
+| Kitchen 1 | Kitchen Staff | Chandigarh |
+| Kitchen 2 | Kitchen Staff | Mohali     |
+
+Do not let Admin accidentally assign Kitchen Staff access to payment or stock adjustment screens.
+
+The role and outlet assignment should drive the navigation and accessible screens.
+
+## **G. Floor & table management**
+
+[Browse thousands of Table UI Mobile App images for design inspiration | Dribbble](https://images.openai.com/static-rsc-4/PNQxiuAuWFDyCucGe4a-3fw36EXQl0PGgaWW2W_c_aH5y1Arj5Nd-11MU64cKSTpnTGYIJ7ocZAfSvGiK60ukv_5jo0wIN4lS6ziENm6X92KpnWKB01jt74Bnq0mZQArwmsuxTiHmQNg1r75Nht7CjjqHXQn430HaqkJJxINDX4?purpose=inline)
+
+[小売・飲食業プラットフォーム強化 | Eastgate](https://images.openai.com/static-rsc-4/SwNWU1Swpkq7aYd0Crrx8fofq6aC6-mRCCzoq2Sg_dbbOG008Mn6bRIJPrv2syxbo_PfdM4XWQFMsMNVbuS_5DUD9vSw_q24Yr9K8RXzpYkSBiqd8yKopIMVqVpVrGHGf_893KCrs4podiCpJoM9zOFpDoVVc1jwABC90HcZgGY?purpose=inline)
+
+[GoRestofy Restaurant POS & Management System - Multi Outlet, Billing & Kitchen Display by golosofttech](https://images.openai.com/static-rsc-4/yq-PeyfjzRAS2ExDHBPnNc17uj5rmb_NkXLl7O2COJxOr6_rGo1v_TEy0XVYPT-w0IWHCaa9_MYgqwJHtS5QkbLMusm27dVwdy1hTqtNLYVqF7ouMrX01MWqKcpnjy3MiPA1Z2G2XaSs4pZzB68AGyHsECqw_a_q0Ug2CJGXLXI?purpose=inline)
+
+10
+
+Admin should be able to configure seating for each outlet.
+
+### **Table setup**
+
+- Add table
+- Remove table (only if safe; historical records remain)
+- Rename/number table
+- Configure seats/capacity
+- Choose table type
+- Assign floor/area
+- Activate/deactivate table
+
+### **Table types**
+
+Seed examples:
+
+| Table    | Type         | Capacity |
+| -------- | ------------ | -------- |
+| Table 01 | Small square | 2        |
+| Table 02 | Standard     | 4        |
+| Table 03 | Large        | 6        |
+| Table 04 | Booth        | 4        |
+| Table 05 | Round        | 4        |
+| Table 06 | Family       | 8        |
+
+These are examples of configuration, not hard-coded table categories.
+
+### **Areas**
+
+- Main dining
+- Terrace
+- Private room
+
+Admin can configure area names.
+
+### **Table rules**
+
+- Table numbers unique within an outlet.
+- Chandigarh Table 01 and Mohali Table 01 are allowed.
+- An occupied table cannot be deleted or deactivated while its active order is unresolved.
+- Capacity can be edited without altering old order history.
+- Table occupancy is derived from the active dine-in order.
+- No manual "Occupied" button that contradicts the order state.
+
+## **H. Ingredients and inventory**
+
+[Kitchen Management System - Inventory Management by Sam Akinlolu on Dribbble](https://images.openai.com/static-rsc-4/DsW6TN2V5rUyv7O7O6bhfNhpLYydhcU5zdvvRcRIn2YVofjvbb4tumX-9W0sekSIx44o3-1ypLojOGuu9ngnQfZaLmV1njfB4iYGrlAmD-PrXDF8gSxP6BtEiZppA5q2OTz-pe9l4hrNcGO5k1ivZKcg-R_krlQwtZViKH3zFeY?purpose=inline)
+
+[Freecost — Free Recipe Costing & Food Cost Software for Restaurants](https://images.openai.com/static-rsc-4/njMARuilOpVd-MWj79bZTqnWkhjG1SxYpzODDhVqOziFyqHS7B4dtVa5Wa-t6Eu3ae7RIjvwqjGPT4MuAmhjQbFfV39NLQSiK4rzoy9jaLg214IUGwt-Gi0Luu2shUCj5V1in8GF_2PyKA0vREUEzSVj8rEoBkRe7p_qfHfOJnQ?purpose=inline)
+
+[Hôtel - Secteurs d'activité - Mesalia](https://images.openai.com/static-rsc-4/MMa9DolqjC5fEPFx59Xn-z3Lqr9yo5dnTvN2TnuKo5QKOA54KwzTEr0k5uSLiMsPPlhaEFkq7bOgKxxe_H4GbZ-uvC5UTfk13tUTxKu4f2rCDP4Rtw6lk6T-t5VetkNslT3_B1aaPTPd8Y2HOw5D2g2TZp7FHwja3AKBktcIgWo?purpose=inline)
+
+9
+
+Admin manages stock independently per outlet.
+
+### **Ingredient catalog**
+
+Each ingredient has:
+
+- Ingredient name
+- Base unit: g, ml, piece
+- Low-stock threshold
+- Active status
+- Recipe references
+
+Examples:
+
+| Ingredient   | Unit | Low-stock threshold |
+| ------------ | ---- | ------------------- |
+| Mozzarella   | g    | 1,000               |
+| Flour        | g    | 2,000               |
+| Tomato sauce | g    | 500                 |
+| Cooking oil  | ml   | 500                 |
+| Onions       | g    | 1,000               |
+| Chicken      | g    | 1,000               |
+| Mushrooms    | g    | 500                 |
+| Butter       | g    | 500                 |
+| Pasta        | g    | 1,000               |
+| Coffee beans | g    | 500                 |
+
+These are demonstration ingredients and thresholds. Initial quantities must be seeded separately per outlet.
+
+### **Stock screen**
+
+Admin selects outlet:
+
+- Chandigarh
+- Mohali
+
+Then sees:
+
+| Ingredient   | Available | Threshold | Status |
+| ------------ | --------- | --------- | ------ |
+| Mozzarella   | 3,500 g   | 1,000 g   | Normal |
+| Flour        | 1,400 g   | 2,000 g   | Low    |
+| Tomato sauce | 800 g     | 500 g     | Normal |
+
+Stock cannot be negative.
+
+Admin can:
+
+- Add stock
+- Record opening stock
+- Adjust stock
+- View movement history
+- See low-stock
+- View ingredient consumption
+- View related recipes
+
+Manual adjustment must have a reason.
+
+### **Stock edge cases**
+
+- Stock addition is recorded in the ledger.
+- Stock adjustment cannot result in negative stock.
+- A concurrent stock operation must not corrupt balances.
+- Admin sees a real stock balance, not a fabricated alert.
+- Stock movement history is append-only.
+
+## **I. Recipes**
+
+[Trezzo - AI for Hospitality Managers](https://images.openai.com/static-rsc-4/zOIkUEeELtVMG8Mn7w0f3i4xnRsPgKIEjWhYRKTd_7h8Z8GpfOgHPm25LIHHGeh_lN8EfRpShVOXSSsKBClvMce1B4sIVmFq8G1iBBYGGuXAyFOhdMelFA9BYh5QEhb9ghJOlqN2pB_XJ2IT8Q2-aEH6b6pglFivKJ-UdKQRcTo?purpose=inline)
+
+[Restaurant Inventory System & Software :: SpeQue](https://images.openai.com/static-rsc-4/pwCwlmXFgeaH9rJ-fDadLqnWVNOcOYvEwxrjaUdpfIbuDkdfIEtr6Gx0QBKwvwJa3jbTyx_3bja9w_Cn-ImirwrGTSU8DJCAT111nUrF8XoHXifqwGrxRJBVZKKyCjRVkS4JSRs6M2tA3X18Qw0Y_mjDY0QSAm0mdvvt9bdP9Bk?purpose=inline)
+
+[Rfor — The Complete HORECA Operating System](https://images.openai.com/static-rsc-4/YmJekcjOAvzX2KGaJcsV3mR10ixwt39xArlhte1KgdsL8-0bAqxdtHDfmU95wrZfX8ZZ41M1ACdzs8MdOcY0hrPS2g8utNZQQufRkoK7uhaJ903f5rPR7aNgE4M4a7_c3DQklKntmU_xg8wZwVVxov4-V2EjM_Gtj1LamDp8cQ8?purpose=inline)
+
+8
+
+Admin creates recipe composition for menu items.
+
+### **Example: Margherita Pizza**
+
+[GALLERY - Bellissimo Pizza e Pasta Restaurant Agios Ioannis Mykonos](https://images.openai.com/static-rsc-4/jwgMhyt7KpCyo-JUdBBScakSFln8JUd44b42WJ7P2rGRflF8s9dKEKYS6ISgwLVydow8JgfXs0m84_-zXSQ5GXTFEwoXCSyrRLhI4xvZy6H9aJH4At7mkevoO6_ujC22l7jqcp0aWW6g_cphNhExeMAohpswhuUQaYMQbEZxMzU?purpose=inline)
+
+**Margherita Pizza**
+
+Recipe per one dish
+
+Flour
+
+200 g
+
+Mozzarella
+
+100 g
+
+Tomato sauce
+
+80 g
+
+Admin can:
+
+- Add ingredients
+- Edit recipe quantities
+- Remove recipe component
+- Save recipe
+- View consumption preview
+
+Recipe snapshot: When a KOT is submitted, its recipe requirements are snapshotted. If the Admin changes a recipe afterward, the existing ticket uses the old snapshot.
+
+This is critical.
+
+## **J. Tax & billing settings**
+
+Admin sees:
+
+- Tax configuration
+- Menu-item tax rates
+- Sample demo tax
+- Bill numbering context
+
+We should not represent the seeded 5% tax as legally applicable GST advice.
+
+The assignment uses a configurable tax rate as a demo setting.
+
+Admin cannot change tax rates in an existing bill once payment has begun.
+
+## **K. Admin reporting**
+
+Reports should have:
+
+- Collected revenue
+- Outlet comparison
+- Payment method breakdown
+- Closed orders
+- Average order value
+- Daily revenue
+- Low-stock summary
+
+The report should not count:
+
+- Draft orders as collected revenue
+- Unpaid balances as collected payments
+- Cancelled quantities
+- Duplicate payments
+
+# **3. Role two — Outlet Staff**
+
+Designed for a waiter on a tablet
+
+**This is the frontend we should spend the most design effort on.**
+
+The Outlet Staff screen should not look like the Admin panel. It should look like a fast restaurant POS.
+
+## **Outlet Staff navigation**
+
+**DineOS · Outlet POS**
+
+Outlet: Chandigarh
+
+&#x20;Floor & Tables
+
+&#x20;Active Orders
+
+&#x20;New Order
+
+&#x20;Billing
+
+&#x20;Staff Profile
+
+No menu master editing. No recipe editing. No stock adjustment. No access to other outlets.
+
+## **A. Floor & tables — the first screen**
+
+[Restaurant POS System by Elinext on Dribbble](https://images.openai.com/static-rsc-4/ZySGI1dDml2HPFEbzfDQG1SuNJjX83eUjJQhJ8ekKsTmg9MZX7TRO5LPcgvv59imEJXemptvd-h85Jfhc2piptIiIPoF4OoO6GKqMXoKhyJUTStPF03fNCg3GmlS7rS_gWmN0bVQQanVRBc80gPqNbjWyGHA2tyI-WnIFwTtMjE?purpose=inline)
+
+[Table service | Revolut Docs](https://images.openai.com/static-rsc-4/aDQYVMOWk5FLdntmZ57_CAmBOZ7pfHIAz1-_mNFCaoYAZ0iS5tdqHFzZByLSWsksjXykM7-j6vHseszpFPe9eiFve__e2PXiRaEld5XEh8f_6iYV7jsQqG9E88GXxQyCIXOW4VBu3u3yNxsv0KBF_DstUHLPT82q8r5PGnzDjbk?purpose=inline)
+
+[QR Code Ordering & Pay-at-Table | Scan-to-Order | Becas Australia](https://images.openai.com/static-rsc-4/ETmIO-NS4GxUWa79-CFdknSsm5qiS-mSsmHM-s4p7Lw3cyDTQIyx1C2K0SzMwCAD5jSaWG7KIg6l7BCAKJe8wa4_KP0W2KkEk1zFYYDfZHg2vG6Ol34TMQCKaCVynTpTOZ6KJpoIz1xDXPKRvZRMC51LOuGTzcjAT0-YC7tKiSY?purpose=inline)
+
+8
+
+Do not create a complicated graphical floor plan.
+
+We have four days. A visually attractive table grid is better than trying to recreate a drag-and-drop architectural floor designer.
+
+### **Tablet layout**
+
+- Header with outlet, shift and logged-in staff
+- Area selector
+- Status summary
+- Table search
+- Table grid
+- New takeaway button
+
+### **Table cards**
+
+**Table 01**
+
+Available
+
+2 seats
+
+Ready to seat
+
+**Table 02**
+
+Occupied
+
+4 seats · 3 guests
+
+₹840.50
+
+32 min
+
+**Table 03**
+
+Billing
+
+6 seats · 4 guests
+
+₹1,260.00
+
+**Table 04**
+
+Available
+
+4 seats
+
+Ready to seat
+
+### **Table card status**
+
+Available
+
+- Seats
+- Clear available indicator
+- Tap to start
+
+Occupied
+
+- Guest count
+- Order amount
+- Elapsed time
+- Active order
+
+Billing pending
+
+- Amount
+- Payment status
+- Tap to continue billing
+
+Use status labels, icons and color together. Color alone must never communicate the state.
+
+## **B. Opening a table**
+
+When Outlet Staff taps an available table:
+
+Step 1: Start the order
+
+- Table selected
+- Guest count
+- Optional notes
+- Start order
+
+The system creates a draft order.
+
+Step 2: Menu screen opens
+
+[Restaurant POS Software India | Billing, Inventory, KDS & QR Ordering | MiRestro](https://images.openai.com/static-rsc-4/u0D_81fuhN1zFsllYnrslMmSJdwBiN8ycBYjRLAIrGwDVhSlMDuGXKcrgL0nBuL144SpFjv2cvL64TQ0ygxX2evT-LN8hPPVxWzZsUG1mHpdiFa4gHLgwpnN4ZHc6vlPcQMEQnEdt8QFEWc72hNJM-KqANlljfpx2NhhxYFQq4o?purpose=inline)
+
+[Pos System Design Projects :: Photos, videos, logos, illustrations and branding :: Behance](https://images.openai.com/static-rsc-4/8kYCx8WYLiNZ-XKV1ps1KxA73s-K3y24pM3urHu2KGheTZJyKHr_e5XTXASd81IHJUv7eHtPJkUv1ZkMY6MqWBCLGsyxABZYIag50gkcNcYpQxI35iDnI2350tKvCh6mgQGD9Ey91t3-sPrVrmT5o33ilBxZjSf3p1kQrkc_hHA?purpose=inline)
+
+[POS System UI Design | Point of Sale Interface Design Service](https://images.openai.com/static-rsc-4/aXt5tnJ5teaT8T5mGaL9qGtoSrn-IQuBUvQFEZI4IIWK1RN1FJyRdDIJlRPtIaWAoAluLhW85sgwNdFJq055v6c0t6rUnf42w6zsGtUN8Etl_7WPQN_1m_QsW6hz0wyvDEXE4_0WN6qQZTk-no-m2MI53ClTUXc9lpi2VoMnHuE?purpose=inline)
+
+9
+
+The layout should be landscape tablet-oriented:
+
+POS layout concept
+
+Left
+
+Categories
+
+Pizza, Pasta, Drinks
+
+Center
+
+Dish browser
+
+Images, name, price, Add
+
+Right
+
+Current order
+
+Items, quantity, notes, totals
+
+These are logical panes, not three rigid columns that must always fit. At smaller screens, the layout may adapt while preserving the order/cart access.
+
+## **C. Menu browsing**
+
+### **Category bar**
+
+- All
+- Starters
+- Pizza
+- Pasta
+- Burgers
+- Beverages
+- Desserts
+
+### **Search**
+
+Search by dish name.
+
+### **Dish card**
+
+[Cafe Aroma](https://images.openai.com/static-rsc-4/Q2xHDX3hUXndRYDw5_Xr4wIihF-IsmBdCi0cV8CQrXe4tc7Jc868IcS7U0G9FX0aT_AnB9S_0bIihaAvhSpRD5joAkh9oPvLTkJOlM8xkWDAZWXh09jaDFSfhwonp6wMUlFqTh8dsGqdlsc7iF6yU2GXF4LKYEINAjv9gXgrxwI?purpose=inline)
+
+**Margherita Pizza**
+
+Classic mozzarella, tomato sauce, basil
+
+### **₹299**
+
+Available
+
+\+ Add
+
+Dish card should show:
+
+- Dish photo
+- Name
+- Short description
+- Price
+- Availability
+- Add button
+
+Unavailable dishes should not be orderable.
+
+When unavailable:
+
+- Grayed/neutral state
+- Clear "Unavailable" label
+- Add button disabled
+- No fake availability
+
+## **D. Adding dishes**
+
+When Staff taps Add:
+
+- Add one unit to the cart.
+- If the item has modifiers in the actual implemented system, open a modifier dialog.
+- If modifiers aren't implemented, don't invent them.
+
+The assignment has item notes, but does not define a modifier system. For our MVP, item notes are sufficient.
+
+### **Quantity**
+
+- Tap plus to increase.
+- Tap minus to decrease.
+- Remove if quantity becomes zero.
+- Quantity is editable before submission.
+
+### **Notes**
+
+Examples:
+
+- Less spicy
+- No onions
+- Extra cheese
+
+Notes should attach to the order line/submission appropriately.
+
+## **E. Send to Kitchen**
+
+The most important POS action.
+
+The button should be visually prominent and fixed/sticky within the order pane.
+
+Current order
+
+Draft
+
+2 × Margherita Pizza
+
+₹598
+
+1 × Garlic Bread
+
+₹120
+
+Subtotal
+
+### **₹718**
+
+Send to Kitchen
+
+When tapped:
+
+1. Validate order.
+2. Prevent repeated taps.
+3. Send only quantities not previously submitted.
+4. Backend checks item availability and relevant stock rule.
+5. Create KOT.
+6. Order becomes ACTIVE.
+7. Show confirmation.
+8. Keep order visible.
+
+### **Edge cases**
+
+| Situation                       | Frontend behavior                                          |
+| ------------------------------- | ---------------------------------------------------------- |
+| Double tap                      | Button disabled while request runs; server idempotency     |
+| Network failure                 | Show retry; do not pretend it succeeded                    |
+| Inactive dish                   | Reject with clear error                                    |
+| Empty order                     | Cannot submit                                              |
+| Zero quantity                   | Invalid                                                    |
+| Stock issue at order submission | Show backend error; do not create fake KOT                 |
+| Duplicate request               | Display existing result if idempotent response is returned |
+| Table already taken             | Refresh table and show actual state                        |
+
+## **F. Add more items**
+
+After the first KOT is sent:
+
+- The active order remains open.
+- Staff can add new items.
+- Previously submitted quantities cannot be resubmitted.
+- New quantities create a new KOT.
+- Existing KOT history is preserved.
+
+Example:
+
+| Item         | Previous submission | New quantity |
+| ------------ | ------------------- | ------------ |
+| Pizza        | 2                   | 0            |
+| Garlic bread | 1                   | 2            |
+
+The next KOT contains only the 2 new Garlic Bread quantities.
+
+Do not resend the entire order.
+
+## **G. Cancellation workflow**
+
+Submitted items may be cancelled before READY, including while PREPARING.
+
+Prepared items cannot be cancelled in ordinary POS flow.
+
+### **Cancellation dialog**
+
+- Item
+- Quantity to cancel
+- Reason
+- Confirmation
+
+The cancellation must:
+
+- Preserve history
+- Reduce billable quantities
+- Exclude cancelled quantities from consumption
+- Reverse stock if it was already deducted when preparation started
+- Prevent cancellation after bill/payment begins
+
+Whether cancellation permissions should be restricted further remains a company clarification. Until resolved, do not make Kitchen Staff a general cancellation authority.
+
+## **H. Billing workflow**
+
+[Just Eat POS: From Startup to Global ePOS Provider | Bright Inventions](https://images.openai.com/static-rsc-4/dAfHdQ_dQKMeOytX1NOQJcgOPZ4GceGQGmUMNlXl2jrE350vd5WRB5g2eW440UTZXPK6LAqd8mKYJ94zaj86bXfVrDnzqIrC0NjUDsKc_v6QdJ9wxyQJnBnXoOeif4k_VeHuCzVUogHIN-tada5iRB_y4GamjASCqTgrg8I9zHo?purpose=inline)
+
+[Waiter App for Restaurants - FoodBucket](https://images.openai.com/static-rsc-4/CeXsL4MghBI227Rw7AqEHZPcxcaEQCjvcJgdPY9M5Txvt3B7gdKB35wc32PWWHfV7AZv5TtARWrdT8aquYAnfmSLPlS8WisgMqNoQkRyV4sKhCFVskeD41U5ISUfoejoKKCci8imOKrOnM3_Fcq9MGw0H4TiYCZNBCpMKzeAuFo?purpose=inline)
+
+[Lavu Software Reviews, Demo & Pricing - 2026](https://images.openai.com/static-rsc-4/Hhoq4kkBAT-uz4p2UACAO7gaBvjGu_wOvMKsEivPEOYtNtCaI9biNyXYvXHXFBRDS4VSN2QzYObv6N0tkg9iSybK2sku99mi3YwhCsxKBSCmkufUwqseY6P6_bDRUcDcoAgtPlIEW6hRACpBcP0pj5pd7-Koy6oEp70s_BXLTYw?purpose=inline)
+
+8
+
+Outlet Staff can open billing when eligible.
+
+### **Before billing**
+
+The order should be ready for billing when all non-cancelled quantities have completed preparation.
+
+### **Bill view**
+
+- Order number
+- Table/takeaway
+- Items
+- Quantities
+- Snapshotted prices
+- Discount
+- Tax
+- Total
+- Paid
+- Outstanding
+
+### **Discount**
+
+Assignment billing supports:
+
+- One fixed amount OR
+- One percentage discount
+
+It should be:
+
+- Validated
+- Capped at the subtotal
+- Applied consistently
+- Calculated using the backend's decimal-safe arithmetic
+
+Discounts and billing are frozen after the first payment.
+
+## **I. Payment workflow**
+
+[Payment in POS Design: UI/UX Best Practices and Inspirations | Bright Inventions](https://images.openai.com/static-rsc-4/cqxJ5mC0u6uzP-XsVyb1yVR_cdLHh07tvXfPigK1ZzSfO_KdpxfzRolDFrw7-uLi2xF3CcrqEa4OEGKsMRG5JERfFYDZrP3m77hxPzd_uQyF6f02zkqECOwv8ypyof5GS4pC--owEF6vrVMcz813Bz1E5J3DnNLg-znQgQT9qsk?purpose=inline)
+
+[Crafting Stress-Free and Secure POS Bill Splitting for Restaurants | Bright Inventions](https://images.openai.com/static-rsc-4/Vkq8jRiX9-sOlRaEVvoRX27_u9ohHT_Eu81lqpmf1iNsaII6Ad82MrSz7y3nVpgRqFlmu2VG3NfX7V_JNkf-cVAbSBBaxXGoQD3chdYCys-oZGnGLa-r7JfiwwzAz30jqhc_zwoKFLIIWKjkdNdM0VQiQqP0JOtnlDdcywJBkuc?purpose=inline)
+
+[Just Eat POS: From Startup to Global ePOS Provider | Bright Inventions](https://images.openai.com/static-rsc-4/dAfHdQ_dQKMeOytX1NOQJcgOPZ4GceGQGmUMNlXl2jrE350vd5WRB5g2eW440UTZXPK6LAqd8mKYJ94zaj86bXfVrDnzqIrC0NjUDsKc_v6QdJ9wxyQJnBnXoOeif4k_VeHuCzVUogHIN-tada5iRB_y4GamjASCqTgrg8I9zHo?purpose=inline)
+
+8
+
+Payment methods:
+
+- Cash
+- UPI
+- Card
+
+Simulated payments are the core assignment. Payment gateway integration is not required for our frontend MVP.
+
+### **Full payment**
+
+1. Choose method.
+2. Enter amount or pay full balance.
+3. Confirm.
+4. Payment recorded.
+5. Outstanding becomes zero.
+6. Order can close when other closure conditions are satisfied.
+
+### **Split payment**
+
+Example:
+
+Bill total
+
+### **₹1,260.00**
+
+UPI
+
+₹800.00
+
+Cash
+
+₹460.00
+
+Paid
+
+₹1,260.00
+
+Outstanding
+
+₹0.00
+
+### **Payment edge cases**
+
+- Payment amount zero → reject.
+- Negative payment → reject.
+- Payment exceeds balance → reject.
+- Duplicate payment request → only one recorded.
+- Concurrent payments → backend must prevent overpayment.
+- Bill changes after first payment → blocked.
+- Payment attempt while bill frozen → clear error.
+- Close with balance → blocked.
+- Close with incomplete preparation → blocked.
+
+## **J. Closing the order**
+
+Order can close only when:
+
+- Non-cancelled quantities are READY
+- Bill exists
+- Outstanding = zero
+
+When closed:
+
+- Table becomes available.
+- Order cannot be edited.
+- No further payments.
+- Order history remains.
+
+# **4. Role three — Kitchen Staff**
+
+A kitchen display system, not a management dashboard
+
+[Yammii | Simple Kitchen Display System KDS](https://images.openai.com/static-rsc-4/6GDW6kaHOvHHxtAyuT_LihRBfQ3qx4aMZLV7Tz_lUrvpvSGZitrEGUWUfzCCfOKx-9JblWYpL1US2cionET9e35meI-YWl9SMYQdtp5Et63nvmankvlz9TwT9gZuUjwi5cruIblrpbllMlTQc5eTSnWD3tu2HHNcLIckd94N1b4?purpose=inline)
+
+[Why your restaurant might need a kitchen display system](https://images.openai.com/static-rsc-4/87q9iimK19eNIdYdq3DZbcrVPYzcR2-Sp5wRSvcQbxX6Sa4Xsgm4MzOCPB0ISKRy1gKqpGVgV9Ssd1EG1Uu84zBsC0VefNBT3Z1qlR6HB0yLcpbzxVBGF0IaUaywilhMuNC4K_M3Lugu8RQ1-CDpFp5H8BJKgUQuspjSbq4wSFw?purpose=inline)
+
+[Ghost Kitchen POS System & Virtual Kitchen Software | Square](https://images.openai.com/static-rsc-4/wkHVDO4bCtbjBWMOcWbih9SMNA2WM3haDgON-YKFu-MMdC9B_fLrZ5GEAcEzyWafrB-OwhENfFsljEhl7CcfhhGmQoCyFixGb6M-lT-N4-vhvUsGBiK7NIaqCB9Ceckpg2KWBjnADt27fW2_tgTPZgbwHMiKkjiDPIfZ3gJKxqY?purpose=inline)
+
+8
+
+## **Kitchen navigation**
+
+Keep it extremely minimal:
+
+- Kitchen Queue
+- History (optional, if time permits)
+- Staff profile/outlet
+
+Kitchen Staff should not see POS payment controls, menu editing, recipes, stock adjustments or another outlet.
+
+## **Kitchen screen**
+
+**Kitchen Queue**
+
+Chandigarh
+
+NEW
+
+3 tickets
+
+PREPARING
+
+2 tickets
+
+READY
+
+1 ticket
+
+Three columns:
+
+- NEW
+- PREPARING
+- READY
+
+## **KOT ticket**
+
+**KOT #CHD-104**
+
+NEW
+
+Table 04 · Dine-in
+
+Order #CHD-028 · 5 minutes ago
+
+2 × Margherita Pizza
+
+One less spicy
+
+1 × Garlic Bread
+
+No cheese
+
+Start Preparing
+
+### **KOT display information**
+
+- KOT number
+- Table or takeaway
+- Ticket age
+- Item quantities
+- Notes
+- Outlet
+- Status
+
+## **Workflow**
+
+NEW
+
+Ticket awaiting preparation
+
+PREPARING
+
+Start Preparing · stock is deducted atomically
+
+READY
+
+Ticket preparation complete
+
+### **Start Preparing**
+
+When Kitchen Staff taps Start Preparing:
+
+- Backend validates transition.
+- Recipe snapshot is used.
+- Stock is deducted once.
+- If insufficient stock, transaction fails entirely.
+- Ticket stays NEW.
+- Show clear error.
+- On success, ticket moves to PREPARING.
+
+Stock deduction happens at NEW → PREPARING, not READY.
+
+That is the clarified rule in your working document.
+
+### **Mark Ready**
+
+When Kitchen Staff marks READY:
+
+- No additional stock deduction.
+- Ticket status changes.
+- History persists.
+- POS reflects the ticket status.
+
+### **Kitchen edge cases**
+
+| Edge case                       | Behavior                                |
+| ------------------------------- | --------------------------------------- |
+| Insufficient ingredient         | Ticket stays NEW; no partial deductions |
+| Double tap Start                | Only one consumption                    |
+| Already preparing               | Cannot Start again                      |
+| Mark Ready on NEW               | Reject                                  |
+| Mark Ready on cancelled ticket  | Reject                                  |
+| All ticket quantities cancelled | Cannot mark READY                       |
+| Refresh                         | Ticket state remains correct            |
+| Outlet mismatch                 | Backend rejects access                  |
+| Network error                   | Show retry without fake transition      |
+
+Kitchen updates should refresh the queue approximately every five seconds, as specified in the assignment, unless we implement a suitable live connection.
+
+# **5. The complete restaurant workflow**
+
+This is the flow we must actually implement and test.
+
+\#chatgpt-mermaid-\_r_2lj\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_2lj\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_2lj\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_2lj\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_2lj\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2lj\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_2lj\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_2lj\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_2lj\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_2lj\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_2lj\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_2lj\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2lj\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2lj\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_2lj\_ p{margin:0;}#chatgpt-mermaid-\_r_2lj\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2lj\_ .cluster-label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2lj\_ .cluster-label span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2lj\_ .cluster-label span p{background-color:transparent;}#chatgpt-mermaid-\_r_2lj\_ .label text,#chatgpt-mermaid-\_r_2lj\_ span{fill:rgb(13, 13, 13);color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2lj\_ .node rect,#chatgpt-mermaid-\_r_2lj\_ .node circle,#chatgpt-mermaid-\_r_2lj\_ .node ellipse,#chatgpt-mermaid-\_r_2lj\_ .node polygon,#chatgpt-mermaid-\_r_2lj\_ .node path{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_2lj\_ .rough-node .label text,#chatgpt-mermaid-\_r_2lj\_ .node .label text,#chatgpt-mermaid-\_r_2lj\_ .image-shape .label,#chatgpt-mermaid-\_r_2lj\_ .icon-shape .label{text-anchor:middle;}#chatgpt-mermaid-\_r_2lj\_ .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#chatgpt-mermaid-\_r_2lj\_ .rough-node .label,#chatgpt-mermaid-\_r_2lj\_ .node .label,#chatgpt-mermaid-\_r_2lj\_ .image-shape .label,#chatgpt-mermaid-\_r_2lj\_ .icon-shape .label{text-align:center;}#chatgpt-mermaid-\_r_2lj\_ .node.clickable{cursor:pointer;}#chatgpt-mermaid-\_r_2lj\_ .root .anchor path{fill:rgb(143, 143, 143)!important;stroke-width:0;stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2lj\_ .arrowheadPath{fill:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2lj\_ .edgePath .path{stroke:rgb(143, 143, 143);stroke-width:1px;}#chatgpt-mermaid-\_r_2lj\_ .flowchart-link{stroke:rgb(143, 143, 143);fill:none;}#chatgpt-mermaid-\_r_2lj\_ .edgeLabel{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_2lj\_ .edgeLabel p{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_2lj\_ .edgeLabel rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_2lj\_ .labelBkg{background-color:rgba(252, 252, 252, 0.5);}#chatgpt-mermaid-\_r_2lj\_ .cluster rect{fill:rgb(243, 243, 243);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_2lj\_ .cluster text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2lj\_ .cluster span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2lj\_ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:12px;background:rgb(243, 243, 243);border:1px solid rgba(0, 0, 0, 0.1);border-radius:2px;pointer-events:none;z-index:100;}#chatgpt-mermaid-\_r_2lj\_ .flowchartTitleText{text-anchor:middle;font-size:18px;fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2lj\_ rect.text{fill:none;stroke-width:0;}#chatgpt-mermaid-\_r_2lj\_ .icon-shape,#chatgpt-mermaid-\_r_2lj\_ .image-shape{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_2lj\_ .icon-shape p,#chatgpt-mermaid-\_r_2lj\_ .image-shape p{background-color:rgb(252, 252, 252);padding:2px;}#chatgpt-mermaid-\_r_2lj\_ .icon-shape .label rect,#chatgpt-mermaid-\_r_2lj\_ .image-shape .label rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_2lj\_ .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#chatgpt-mermaid-\_r_2lj\_ .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#chatgpt-mermaid-\_r_2lj\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_2lj\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_2lj\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_2lj\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_2lj\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2lj\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_2lj\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_2lj\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_2lj\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2lj\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_2lj\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_2lj\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2lj\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_2lj\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_2lj\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2lj\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_2lj\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2lj\_ .node text{font-size:14px;font-weight:600;letter-spacing:normal;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_2lj\_ .edgeLabels text{font-size:13px;font-weight:600;letter-spacing:-0.08px;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_2lj\_ .node tspan[font-weight="normal"],#chatgpt-mermaid-\_r_2lj\_ .edgeLabels tspan[font-weight="normal"]{font-weight:600;}#chatgpt-mermaid-\_r_2lj\_ .edgeLabel .label rect{opacity:1;rx:13px;ry:13px;fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-width:1px;}#chatgpt-mermaid-\_r_2lj\_ .node rect,#chatgpt-mermaid-\_r_2lj\_ .node circle,#chatgpt-mermaid-\_r_2lj\_ .node ellipse,#chatgpt-mermaid-\_r_2lj\_ .node polygon,#chatgpt-mermaid-\_r_2lj\_ .node path{fill:rgb(229, 243, 255);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_2lj\_ .node rect{rx:16px;ry:16px;}#chatgpt-mermaid-\_r_2lj\_ .mermaid-decision .label-container{fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-dasharray:2,2;}#chatgpt-mermaid-\_r_2lj\_ .edgePaths .flowchart-link{stroke:rgb(143, 143, 143);stroke-width:1px;stroke-linecap:round;stroke-linejoin:round;}#chatgpt-mermaid-\_r_2lj\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2lj\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}Brand Admin creates menuConfigure outlets, tables andavailabilityConfigure ingredients andrecipesOutlet Staff selects availabletableCreate Draft OrderBrowse Menu and add itemsSend to KitchenCreate KOTKitchen Staff sees NEWStart PreparingStock sufficient?Deduct stock atomicallyStay NEW, show errorPreparingMark READYOrder ready for billingBill and discountPaymentsOutstanding zero and allready?Close order and release tableYesNoYes
+
+## **What if more items are added after the first KOT?**
+
+\#chatgpt-mermaid-\_r_2mi\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_2mi\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_2mi\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_2mi\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_2mi\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mi\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_2mi\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_2mi\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_2mi\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_2mi\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_2mi\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_2mi\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2mi\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2mi\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_2mi\_ p{margin:0;}#chatgpt-mermaid-\_r_2mi\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mi\_ .cluster-label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mi\_ .cluster-label span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mi\_ .cluster-label span p{background-color:transparent;}#chatgpt-mermaid-\_r_2mi\_ .label text,#chatgpt-mermaid-\_r_2mi\_ span{fill:rgb(13, 13, 13);color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mi\_ .node rect,#chatgpt-mermaid-\_r_2mi\_ .node circle,#chatgpt-mermaid-\_r_2mi\_ .node ellipse,#chatgpt-mermaid-\_r_2mi\_ .node polygon,#chatgpt-mermaid-\_r_2mi\_ .node path{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_2mi\_ .rough-node .label text,#chatgpt-mermaid-\_r_2mi\_ .node .label text,#chatgpt-mermaid-\_r_2mi\_ .image-shape .label,#chatgpt-mermaid-\_r_2mi\_ .icon-shape .label{text-anchor:middle;}#chatgpt-mermaid-\_r_2mi\_ .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#chatgpt-mermaid-\_r_2mi\_ .rough-node .label,#chatgpt-mermaid-\_r_2mi\_ .node .label,#chatgpt-mermaid-\_r_2mi\_ .image-shape .label,#chatgpt-mermaid-\_r_2mi\_ .icon-shape .label{text-align:center;}#chatgpt-mermaid-\_r_2mi\_ .node.clickable{cursor:pointer;}#chatgpt-mermaid-\_r_2mi\_ .root .anchor path{fill:rgb(143, 143, 143)!important;stroke-width:0;stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2mi\_ .arrowheadPath{fill:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2mi\_ .edgePath .path{stroke:rgb(143, 143, 143);stroke-width:1px;}#chatgpt-mermaid-\_r_2mi\_ .flowchart-link{stroke:rgb(143, 143, 143);fill:none;}#chatgpt-mermaid-\_r_2mi\_ .edgeLabel{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_2mi\_ .edgeLabel p{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_2mi\_ .edgeLabel rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_2mi\_ .labelBkg{background-color:rgba(252, 252, 252, 0.5);}#chatgpt-mermaid-\_r_2mi\_ .cluster rect{fill:rgb(243, 243, 243);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_2mi\_ .cluster text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mi\_ .cluster span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mi\_ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:12px;background:rgb(243, 243, 243);border:1px solid rgba(0, 0, 0, 0.1);border-radius:2px;pointer-events:none;z-index:100;}#chatgpt-mermaid-\_r_2mi\_ .flowchartTitleText{text-anchor:middle;font-size:18px;fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mi\_ rect.text{fill:none;stroke-width:0;}#chatgpt-mermaid-\_r_2mi\_ .icon-shape,#chatgpt-mermaid-\_r_2mi\_ .image-shape{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_2mi\_ .icon-shape p,#chatgpt-mermaid-\_r_2mi\_ .image-shape p{background-color:rgb(252, 252, 252);padding:2px;}#chatgpt-mermaid-\_r_2mi\_ .icon-shape .label rect,#chatgpt-mermaid-\_r_2mi\_ .image-shape .label rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_2mi\_ .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#chatgpt-mermaid-\_r_2mi\_ .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#chatgpt-mermaid-\_r_2mi\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_2mi\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_2mi\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_2mi\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_2mi\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2mi\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_2mi\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_2mi\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_2mi\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2mi\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_2mi\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_2mi\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2mi\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_2mi\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_2mi\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2mi\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_2mi\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2mi\_ .node text{font-size:14px;font-weight:600;letter-spacing:normal;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_2mi\_ .edgeLabels text{font-size:13px;font-weight:600;letter-spacing:-0.08px;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_2mi\_ .node tspan[font-weight="normal"],#chatgpt-mermaid-\_r_2mi\_ .edgeLabels tspan[font-weight="normal"]{font-weight:600;}#chatgpt-mermaid-\_r_2mi\_ .edgeLabel .label rect{opacity:1;rx:13px;ry:13px;fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-width:1px;}#chatgpt-mermaid-\_r_2mi\_ .node rect,#chatgpt-mermaid-\_r_2mi\_ .node circle,#chatgpt-mermaid-\_r_2mi\_ .node ellipse,#chatgpt-mermaid-\_r_2mi\_ .node polygon,#chatgpt-mermaid-\_r_2mi\_ .node path{fill:rgb(229, 243, 255);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_2mi\_ .node rect{rx:16px;ry:16px;}#chatgpt-mermaid-\_r_2mi\_ .mermaid-decision .label-container{fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-dasharray:2,2;}#chatgpt-mermaid-\_r_2mi\_ .edgePaths .flowchart-link{stroke:rgb(143, 143, 143);stroke-width:1px;stroke-linecap:round;stroke-linejoin:round;}#chatgpt-mermaid-\_r_2mi\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2mi\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}Active OrderAdd new itemsSend only new quantitiesCreate another KOTPrevious KOT history retained
+
+## **What if an item is cancelled?**
+
+\#chatgpt-mermaid-\_r_2mj\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_2mj\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_2mj\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_2mj\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_2mj\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mj\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_2mj\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_2mj\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_2mj\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_2mj\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_2mj\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_2mj\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2mj\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2mj\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_2mj\_ p{margin:0;}#chatgpt-mermaid-\_r_2mj\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mj\_ .cluster-label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mj\_ .cluster-label span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mj\_ .cluster-label span p{background-color:transparent;}#chatgpt-mermaid-\_r_2mj\_ .label text,#chatgpt-mermaid-\_r_2mj\_ span{fill:rgb(13, 13, 13);color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mj\_ .node rect,#chatgpt-mermaid-\_r_2mj\_ .node circle,#chatgpt-mermaid-\_r_2mj\_ .node ellipse,#chatgpt-mermaid-\_r_2mj\_ .node polygon,#chatgpt-mermaid-\_r_2mj\_ .node path{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_2mj\_ .rough-node .label text,#chatgpt-mermaid-\_r_2mj\_ .node .label text,#chatgpt-mermaid-\_r_2mj\_ .image-shape .label,#chatgpt-mermaid-\_r_2mj\_ .icon-shape .label{text-anchor:middle;}#chatgpt-mermaid-\_r_2mj\_ .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#chatgpt-mermaid-\_r_2mj\_ .rough-node .label,#chatgpt-mermaid-\_r_2mj\_ .node .label,#chatgpt-mermaid-\_r_2mj\_ .image-shape .label,#chatgpt-mermaid-\_r_2mj\_ .icon-shape .label{text-align:center;}#chatgpt-mermaid-\_r_2mj\_ .node.clickable{cursor:pointer;}#chatgpt-mermaid-\_r_2mj\_ .root .anchor path{fill:rgb(143, 143, 143)!important;stroke-width:0;stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2mj\_ .arrowheadPath{fill:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2mj\_ .edgePath .path{stroke:rgb(143, 143, 143);stroke-width:1px;}#chatgpt-mermaid-\_r_2mj\_ .flowchart-link{stroke:rgb(143, 143, 143);fill:none;}#chatgpt-mermaid-\_r_2mj\_ .edgeLabel{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_2mj\_ .edgeLabel p{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_2mj\_ .edgeLabel rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_2mj\_ .labelBkg{background-color:rgba(252, 252, 252, 0.5);}#chatgpt-mermaid-\_r_2mj\_ .cluster rect{fill:rgb(243, 243, 243);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_2mj\_ .cluster text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mj\_ .cluster span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mj\_ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:12px;background:rgb(243, 243, 243);border:1px solid rgba(0, 0, 0, 0.1);border-radius:2px;pointer-events:none;z-index:100;}#chatgpt-mermaid-\_r_2mj\_ .flowchartTitleText{text-anchor:middle;font-size:18px;fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_2mj\_ rect.text{fill:none;stroke-width:0;}#chatgpt-mermaid-\_r_2mj\_ .icon-shape,#chatgpt-mermaid-\_r_2mj\_ .image-shape{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_2mj\_ .icon-shape p,#chatgpt-mermaid-\_r_2mj\_ .image-shape p{background-color:rgb(252, 252, 252);padding:2px;}#chatgpt-mermaid-\_r_2mj\_ .icon-shape .label rect,#chatgpt-mermaid-\_r_2mj\_ .image-shape .label rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_2mj\_ .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#chatgpt-mermaid-\_r_2mj\_ .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#chatgpt-mermaid-\_r_2mj\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_2mj\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_2mj\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_2mj\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_2mj\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2mj\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_2mj\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_2mj\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_2mj\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2mj\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_2mj\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_2mj\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2mj\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_2mj\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_2mj\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2mj\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_2mj\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_2mj\_ .node text{font-size:14px;font-weight:600;letter-spacing:normal;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_2mj\_ .edgeLabels text{font-size:13px;font-weight:600;letter-spacing:-0.08px;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_2mj\_ .node tspan[font-weight="normal"],#chatgpt-mermaid-\_r_2mj\_ .edgeLabels tspan[font-weight="normal"]{font-weight:600;}#chatgpt-mermaid-\_r_2mj\_ .edgeLabel .label rect{opacity:1;rx:13px;ry:13px;fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-width:1px;}#chatgpt-mermaid-\_r_2mj\_ .node rect,#chatgpt-mermaid-\_r_2mj\_ .node circle,#chatgpt-mermaid-\_r_2mj\_ .node ellipse,#chatgpt-mermaid-\_r_2mj\_ .node polygon,#chatgpt-mermaid-\_r_2mj\_ .node path{fill:rgb(229, 243, 255);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_2mj\_ .node rect{rx:16px;ry:16px;}#chatgpt-mermaid-\_r_2mj\_ .mermaid-decision .label-container{fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-dasharray:2,2;}#chatgpt-mermaid-\_r_2mj\_ .edgePaths .flowchart-link{stroke:rgb(143, 143, 143);stroke-width:1px;stroke-linecap:round;stroke-linejoin:round;}#chatgpt-mermaid-\_r_2mj\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_2mj\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}Submitted ItemKitchen statusCancel before preparationCancel and reverse deductedstockCancellation rejected inordinary POSNEWPREPARINGREADY
+
+## **What if the table is occupied by another waiter?**
+
+- Refresh table state.
+- Backend transaction/constraint decides the winner.
+- One order acquires the table.
+- Other request receives a conflict.
+- Frontend updates the grid.
+
+The frontend must never assume that a table is acquired merely because the user tapped it.
+
+# **6. Seeded dishes and ingredients**
+
+We should seed realistic menu data so the frontend isn't an empty, lifeless dashboard.
+
+I'd start with these 15 dishes across 5 categories.
+
+## **Menu seed**
+
+| Category  | Dish               | Price |
+| --------- | ------------------ | ----- |
+| Starters  | Garlic Bread       | ₹149  |
+| Starters  | Crispy Potato      | ₹179  |
+| Starters  | Paneer Tikka       | ₹249  |
+| Pizza     | Margherita Pizza   | ₹299  |
+| Pizza     | Farmhouse Pizza    | ₹399  |
+| Pizza     | Paneer Tikka Pizza | ₹429  |
+| Pasta     | Alfredo Pasta      | ₹329  |
+| Pasta     | Arrabbiata Pasta   | ₹299  |
+| Burgers   | Classic Veg Burger | ₹199  |
+| Burgers   | Paneer Burger      | ₹249  |
+| Beverages | Cold Coffee        | ₹149  |
+| Beverages | Fresh Lime Soda    | ₹99   |
+| Beverages | Mango Shake        | ₹179  |
+| Desserts  | Brownie            | ₹149  |
+| Desserts  | Cheesecake         | ₹199  |
+
+These are demo prices, not prices from the assignment or an actual restaurant.
+
+## **Example recipes**
+
+These are demonstration recipe quantities for testing inventory integration.
+
+| Dish               | Ingredients                                                 |
+| ------------------ | ----------------------------------------------------------- |
+| Margherita Pizza   | Flour 200g, cheese 100g, tomato sauce 80g                   |
+| Farmhouse Pizza    | Flour 200g, cheese 100g, sauce 80g, onion 40g, capsicum 40g |
+| Paneer Pizza       | Flour 200g, cheese 100g, sauce 80g, paneer 100g             |
+| Garlic Bread       | Bread 150g, butter 20g, garlic 10g                          |
+| Alfredo Pasta      | Pasta 150g, cream 100ml, cheese 40g, butter 20g             |
+| Arrabbiata Pasta   | Pasta 150g, tomato 100g, oil 15ml, garlic 10g               |
+| Paneer Tikka       | Paneer 200g, curd 100g, spices 10g, oil 15ml                |
+| Classic Veg Burger | Bun 1 piece, patty 1 piece, lettuce 20g, sauce 20g          |
+| Paneer Burger      | Bun 1 piece, paneer 120g, lettuce 20g, sauce 20g            |
+| Cold Coffee        | Milk 200ml, coffee 15g, sugar 20g                           |
+| Fresh Lime Soda    | Lime 1 piece, soda 200ml, sugar 20g                         |
+| Mango Shake        | Milk 200ml, mango 100g, sugar 20g                           |
+| Brownie            | Brownie 1 piece                                             |
+| Cheesecake         | Cheesecake 1 piece                                          |
+
+Not all 15 dishes need recipes to satisfy the assignment's minimum recipe requirement. However, seed enough recipes to make inventory testing meaningful.
+
+## **Suggested initial ingredients**
+
+- Flour
+- Mozzarella
+- Tomato sauce
+- Capsicum
+- Onion
+- Paneer
+- Garlic
+- Butter
+- Bread
+- Pasta
+- Cream
+- Oil
+- Lettuce
+- Burger buns
+- Veg patties
+- Milk
+- Coffee
+- Sugar
+- Mango
+- Lime
+
+Seed these separately for Chandigarh and Mohali.
+
+# **7. The frontend implementation prompt for Google AI Studio**
+
+**Now, don't give Google AI Studio the entire project as one unstructured request.**
+
+We should use it as our frontend implementation agent with this master instruction. After that, we'll implement screens in controlled batches and connect them to the actual API contracts produced by Antigravity.
+
+# DineOS Frontend — Master Product & Implementation Specification
+
+## ROLE
+
+You are the senior frontend engineer and product UI/UX designer building DineOS, a restaurant operations system for Urban Fork, operating two outlets: Chandigarh and Mohali.
+
+This is a real functional application, not a static dashboard or visual mockup.
+
+Build a high-quality, tablet-first restaurant frontend with React and Vite. The frontend will connect to a Node.js/Express/PostgreSQL backend.
+
+Prioritize:
+
+1. Functional correctness
+2. Role-based UX
+3. Fast restaurant operations
+4. Clean, attractive, white-background UI
+5. Tablet usability
+6. Consistency
+7. Edge cases
+
+Do not invent backend endpoints, business rules or fake functionality.
+
+---
+
+## DESIGN DIRECTION
+
+I want a modern, premium, clean white restaurant-management interface.
+
+Avoid:
+
+- Yellowish/beige backgrounds
+- Excessive orange backgrounds
+- Glassmorphism
+- Huge decorative gradients
+- Excessively rounded cards
+- Clutter
+- Unnecessary dashboard charts
+- Tiny buttons
+- Fake data pretending to be real
+- Overcomplicated floor-plan drawings
+- Excessive animations
+- Giant sidebar widths
+- Dense interfaces unsuitable for tablets
+
+Design direction:
+
+- White and neutral background
+- Clean typography
+- Light gray borders
+- Subtle shadows
+- Modern restaurant software aesthetic
+- Restrained accent color
+- Green for success/available
+- Red for destructive/error
+- Amber for warnings
+- Clear typography and hierarchy
+- Consistent spacing
+- Touch-friendly controls
+- At least 48px touch targets for primary actions
+
+The design must feel professional and attractive without sacrificing usability.
+
+Tablet-first landscape design, especially around 1024px.
+
+The tablet is intended to be rotated into landscape orientation for POS operations. Do not design a phone-first POS as the primary experience.
+
+---
+
+## TECHNOLOGY
+
+React + Vite\
+Tailwind CSS\
+shadcn/ui selectively\
+Lucide icons\
+TanStack Query
+
+Use reusable components and a consistent design system.
+
+Use API-driven data.
+
+Do not create a frontend-only fake database.
+
+---
+
+## ROLES
+
+There are exactly three operational roles.
+
+### BRAND ADMIN
+
+Brand-wide access to:
+
+- Overview
+- Outlets
+- Menu categories
+- Menu items
+- Shared dish images
+- Outlet availability
+- Discount management UI where supported
+- Staff
+- Floor and tables
+- Ingredients
+- Stock
+- Recipes
+- Tax settings
+- Revenue reporting
+- Audit history
+
+Brand Admin can view and operate management features across Chandigarh and Mohali.
+
+### OUTLET STAFF
+
+Assigned outlet only.
+
+Access:
+
+- Floor and tables
+- Active orders
+- POS
+- Menu browsing
+- Item notes
+- Send to Kitchen
+- Order additions
+- Eligible cancellation workflow
+- Billing
+- Simulated payment
+- Closing orders
+
+No:
+
+- Master menu editing
+- Recipe editing
+- Stock adjustment
+- Other outlet transactions
+- Admin reports or management settings
+
+### KITCHEN STAFF
+
+Assigned outlet only.
+
+Access:
+
+- Kitchen queue
+- NEW tickets
+- PREPARING tickets
+- READY tickets
+- Item notes
+- Start Preparing
+- Mark Ready
+- Relevant kitchen history
+
+No:
+
+- Payments
+- Billing
+- Menu management
+- Recipe editing
+- Manual stock adjustment
+- Other outlet data
+
+Permissions must be reflected in frontend navigation and controls, but authorization is always enforced by the backend.
+
+---
+
+## AUTHENTICATION
+
+Email and password login.
+
+After login:
+
+- Fetch authenticated user
+- Fetch role
+- Fetch permitted outlet(s)
+- Route user to the appropriate workspace
+
+Brand Admin:
+
+- Admin workspace
+
+Outlet Staff:
+
+- POS workspace
+
+Kitchen Staff:
+
+- Kitchen workspace
+
+Do not assume outlet access based on frontend state.
+
+Handle:
+
+- Invalid login
+- Expired token
+- Network errors
+- Loading state
+- Logout
+- Unauthorized responses
+
+---
+
+## BRAND ADMIN WORKSPACE
+
+Create an admin navigation system with:
+
+1. Overview
+2. Outlets
+3. Menu & Categories
+4. Dish Images
+5. Discounts
+6. Staff
+7. Floor & Tables
+8. Ingredients & Stock
+9. Recipes
+10. Tax & Billing Settings
+11. Reports
+12. Audit History
+
+### ADMIN OVERVIEW
+
+Display:
+
+- Collected revenue
+- Closed order count
+- Average order value
+- Payment method breakdown
+- Outlet comparison
+- Open orders
+- Pending KOTs
+- Low-stock ingredient count
+
+Filters:
+
+- Today
+- Yesterday
+- Last 7 days
+- Custom dates
+- All outlets
+- Chandigarh
+- Mohali
+
+Revenue should represent collected payment records, not unpaid order values.
+
+### OUTLET MANAGEMENT
+
+Admin can view:
+
+- Chandigarh
+- Mohali
+
+Each outlet:
+
+- Name
+- Status
+- Seating
+- Staff
+- Availability
+- Operational data
+
+### MENU MANAGEMENT
+
+Manage:
+
+- Categories
+- Items
+- Names
+- Descriptions
+- Prices
+- Tax rates
+- Images
+- Active/inactive status
+- Category ordering
+- Outlet-specific item availability
+
+Category management:
+
+- Create
+- Edit
+- Deactivate
+- Activate
+- Reorder
+
+Item management:
+
+- Create
+- Edit
+- Price
+- Tax
+- Category
+- Description
+- Image
+- Active status
+- Outlet availability
+
+Do not allow inactive items to be added to new orders.
+
+Historical orders must retain their price/tax snapshots.
+
+### DISH IMAGES
+
+Dish images are shared centrally through the menu master.
+
+Admin must be able to:
+
+- Upload/select an image
+- Preview it
+- Save it
+
+The same menu master image should appear in both outlets.
+
+Do not maintain duplicate outlet-specific image records unless the backend contract explicitly supports this.
+
+Use the actual supported upload mechanism.
+
+Handle:
+
+- Failed upload
+- Invalid file
+- Loading
+- Preview
+- Missing image
+- Image loading failure
+
+### DISCOUNTS
+
+Design a management UI for category discounts where supported by the agreed backend contract.
+
+Do not silently alter assignment billing rules.
+
+The assignment billing model supports one fixed or percentage order discount. Promotional category discount functionality is an additional feature and must not be mixed into bill calculations without an agreed API contract.
+
+### STAFF
+
+Admin can:
+
+- Create staff
+- Assign role
+- Assign outlet
+- Activate/deactivate
+- View assignments
+
+Roles:
+
+- Brand Admin
+- Outlet Staff
+- Kitchen Staff
+
+### FLOOR & TABLES
+
+Admin can:
+
+- Add tables
+- Configure table numbers
+- Configure seating capacity
+- Configure table type
+- Configure area
+- Activate/deactivate tables
+
+Areas can include:
+
+- Main dining
+- Terrace
+- Private room
+
+Table numbers are unique per outlet.
+
+Occupied tables cannot be deactivated/deleted while active orders remain.
+
+Occupancy is derived from active orders.
+
+Do not build an unnecessarily complex drag-and-drop floor designer.
+
+### INGREDIENTS
+
+Ingredient:
+
+- Name
+- Base unit
+- Threshold
+- Active status
+
+Base units:
+
+- g
+- ml
+- piece
+
+Admin:
+
+- Add ingredients
+- Edit thresholds
+- View stock
+- Add stock
+- Adjust stock
+- View ledger
+- View low-stock
+
+Stock is outlet-specific.
+
+Negative stock is prohibited.
+
+Manual stock changes require a reason.
+
+### RECIPES
+
+Recipe configuration:
+
+- Menu item
+- Ingredient
+- Quantity
+- Base unit
+
+Admin can:
+
+- Configure
+- Edit
+- Remove component
+- Preview recipe
+
+Recipe snapshots at KOT submission must remain immutable for existing tickets.
+
+### TAX
+
+Display configurable menu tax rates.
+
+Do not present demo rates as legally applicable tax advice.
+
+### REPORTS
+
+Collected revenue\
+Closed orders\
+Average order value\
+Payment breakdown\
+Outlet comparisons
+
+Do not count:
+
+- Draft orders
+- Unpaid balances
+- Cancelled quantities
+- Duplicate payments
+
+---
+
+## OUTLET STAFF WORKSPACE
+
+Design a tablet-first POS.
+
+Primary navigation:
+
+- Floor & Tables
+- Active Orders
+- New Takeaway
+
+### FLOOR SCREEN
+
+Display:
+
+- Outlet
+- Areas
+- Available tables
+- Occupied tables
+- Billing pending tables
+- Search
+- Table grid
+
+Each table card:
+
+- Table number
+- Capacity
+- Guests
+- Occupancy
+- Elapsed time
+- Running amount where applicable
+
+Status:
+
+- Available
+- Occupied
+- Billing pending
+
+Use clear labels and icons, not color alone.
+
+### TABLE ACQUISITION
+
+Staff taps a table.
+
+Create a draft order only if the backend confirms table acquisition.
+
+Handle:
+
+- Concurrent table acquisition
+- Table already occupied
+- Table unavailable
+- Network error
+
+### POS MENU
+
+Create a fast tablet-friendly ordering UI.
+
+Logical layout:
+
+- Categories
+- Dish grid
+- Order/cart pane
+
+Dish cards:
+
+- Image
+- Name
+- Description
+- Price
+- Availability
+- Add button
+
+Categories:
+
+- Starters
+- Pizza
+- Pasta
+- Burgers
+- Beverages
+- Desserts
+
+Search by dish name.
+
+Unavailable items must not be added.
+
+### CART
+
+Cart:
+
+- Items
+- Quantity
+- Notes
+- Price snapshots from server
+- Subtotal
+
+Quantity:
+
+- Increase
+- Decrease
+- Remove
+
+Draft quantities may be edited.
+
+Notes can be attached to lines.
+
+### SEND TO KITCHEN
+
+Send only unsubmitted quantities.
+
+Never resend already-submitted quantities.
+
+Use idempotency protection.
+
+Show:
+
+- Loading
+- Success
+- Failure
+- Retry where safe
+
+After successful submission:
+
+- Order becomes active
+- KOT history remains
+- Staff may add additional items
+- New quantities create incremental KOTs
+
+### CANCELLATION
+
+Submitted items may be cancelled before READY according to the backend rules.
+
+Cancellation:
+
+- Requires quantity
+- Requires reason
+- Preserves history
+- Updates billable quantity
+- Excludes cancellation from consumption
+
+If stock was already deducted at Start Preparing, stock reversal must be handled by the backend.
+
+Prepared items cannot be cancelled in ordinary POS flow.
+
+Do not allow cancellations once payment begins.
+
+### BILLING
+
+Display:
+
+- Itemized order
+- Cancelled quantities
+- Subtotal
+- Discount
+- Tax
+- Total
+- Paid
+- Outstanding
+
+Use backend calculations.
+
+Do not independently invent billing logic.
+
+Discount:
+
+- Fixed or percentage
+- Validated
+- Capped at subtotal
+- Frozen after first payment
+
+### PAYMENTS
+
+Methods:
+
+- Cash
+- UPI
+- Card
+
+Support:
+
+- Full payment
+- Partial payment
+- Split payment
+
+Display:
+
+- Total
+- Paid
+- Remaining
+
+Prevent invalid payment amounts.
+
+Use idempotency keys.
+
+Do not overpay.
+
+Once first payment is recorded:
+
+- Bill is frozen
+- Item changes blocked
+- Discount changes blocked
+
+### CLOSE ORDER
+
+Only close if:
+
+- All non-cancelled quantities are READY
+- Bill exists
+- Outstanding is zero
+
+Closing releases table.
+
+Closed orders are immutable.
+
+---
+
+## KITCHEN WORKSPACE
+
+Kitchen screen must be minimal and fast.
+
+Three columns:
+
+- NEW
+- PREPARING
+- READY
+
+Tickets:
+
+- KOT number
+- Table or takeaway
+- Ticket age
+- Items
+- Quantity
+- Notes
+
+### START PREPARING
+
+Backend atomically:
+
+- Validates transition
+- Uses recipe snapshot
+- Deducts stock once
+- Fails entirely if stock is insufficient
+
+If insufficient:
+
+- Ticket stays NEW
+- No partial stock deductions
+- Show error
+
+### READY
+
+Mark READY only after valid preparation.
+
+No additional stock deduction occurs.
+
+### KITCHEN EDGE CASES
+
+- Double click
+- Insufficient stock
+- Invalid transition
+- All items cancelled
+- Refresh
+- Network failure
+
+Kitchen cannot access payment, menu management, recipes or manual stock adjustment.
+
+Kitchen users are outlet-scoped.
+
+Poll approximately every five seconds unless live updates are implemented.
+
+---
+
+## SEEDED DATA
+
+Use realistic sample data.
+
+Categories:
+
+- Starters
+- Pizza
+- Pasta
+- Burgers
+- Beverages
+
+Sample dishes:
+
+- Garlic Bread
+- Crispy Potato
+- Paneer Tikka
+- Margherita Pizza
+- Farmhouse Pizza
+- Paneer Tikka Pizza
+- Alfredo Pasta
+- Arrabbiata Pasta
+- Classic Veg Burger
+- Paneer Burger
+- Cold Coffee
+- Fresh Lime Soda
+- Mango Shake
+- Brownie
+- Cheesecake
+
+Use genuine food imagery where available and supported.
+
+Use demonstration prices.
+
+Ingredients:
+
+- Flour
+- Mozzarella
+- Tomato sauce
+- Capsicum
+- Onion
+- Paneer
+- Garlic
+- Butter
+- Bread
+- Pasta
+- Cream
+- Oil
+- Lettuce
+- Burger buns
+- Veg patties
+- Milk
+- Coffee
+- Sugar
+- Mango
+- Lime
+
+Recipes should be seeded for sufficient items to exercise inventory workflows.
+
+Seed separately for Chandigarh and Mohali.
+
+Do not fabricate live business data.
+
+---
+
+## API INTEGRATION
+
+The frontend must use the actual backend contract.
+
+Do not invent endpoints.
+
+Before connecting any module:
+
+1. Review the backend endpoint.
+2. Review request schema.
+3. Review response schema.
+4. Review error format.
+5. Review role permissions.
+6. Review outlet permissions.
+7. Review loading and error behavior.
+
+Use TanStack Query for server state.
+
+Do not use local mock data as a substitute for production API integration.
+
+If backend endpoints are not yet available:
+
+- Build the visual shell
+- Use clearly isolated temporary mock data
+- Mark it as mock data
+- Do not claim the feature works
+- Replace mock data once the contract is provided
+
+---
+
+## UI STATES
+
+Every API-backed screen must support:
+
+- Loading
+- Empty
+- Error
+- Success
+- Disabled
+- Retry
+
+Handle:
+
+- Duplicate clicks
+- Network failure
+- 401
+- 403
+- 404
+- 409
+- Validation errors
+- Insufficient stock
+- Outlet access errors
+- Concurrent table acquisition
+- Duplicate KOT submission
+- Duplicate payment
+- Overpayment
+- Frozen bill
+- Closed order
+
+---
+
+## FINAL QUALITY
+
+The application should be:
+
+- Tablet-first
+- Landscape-friendly
+- Touch-friendly
+- Accessible
+- Clean
+- White-background
+- Responsive
+- Consistent
+- Fast
+- Functional
+
+Do not generate all modules as one giant mock screen.
+
+Build in feature batches.
+
+Do not change existing backend contracts.
+
+Do not invent business rules.
+
+Do not sacrifice correctness for visual effects.
+
+# **8. How we'll implement this with Google AI Studio**
+
+**Do not ask AI Studio to implement all of this in one prompt.**
+
+We'll use the master specification as its project context, then build in these batches.
+
+| Batch | Frontend work                                   | Priority |
+| ----- | ----------------------------------------------- | -------- |
+| 1     | Login, shared layout, role routing, Admin shell | Today    |
+| 2     | Admin menu, categories, image management        | High     |
+| 3     | Floor/table grid + table selection              | High     |
+| 4     | POS menu + cart                                 | High     |
+| 5     | Send to Kitchen + active orders                 | High     |
+| 6     | Kitchen Display System                          | High     |
+| 7     | Billing + payment + split                       | Critical |
+| 8     | Inventory + recipes + ledger                    | Critical |
+| 9     | Admin tables, staff, reports                    | High     |
+| 10    | Tablet testing + edge cases                     | Critical |
+
+## **Our next step**
+
+**Batch 1 — create the frontend shell and role routing first.**
+
+We should not start designing every admin screen simultaneously. We'll establish the white design system, role-aware navigation, login, and shared layout first. Then build the **Outlet Staff floor/table screen** and POS—the part your co-founder will most likely scrutinize through actual interaction.
+
+I can guide each AI Studio batch with a precise implementation prompt and review the resulting screenshots before we move to the next screen.

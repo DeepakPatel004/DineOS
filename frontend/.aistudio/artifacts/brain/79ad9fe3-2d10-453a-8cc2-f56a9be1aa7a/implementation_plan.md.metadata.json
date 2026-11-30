@@ -1,0 +1,6 @@
+{
+  "summary":  "Updated DineOS multi-outlet frontend architecture plan covering clean outlet management, dynamic per-outlet floors and rooms starting with Main Dining only, table card grid with list toggle, independent per-outlet inventory, scoped category and item discounts with KOT price-snapshot immutability, and strict three-role isolation.",
+  "updatedAt":  "2026-11-29T09:44:45.898020603Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

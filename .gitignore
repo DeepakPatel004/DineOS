@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Environment files (never commit real secrets)
+.env
+.env.*
+!.env.example
+
+# Build & PWA generated artifacts
+dist/
+dev-dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Logs and runtime
+*.log
+npm-debug.log*
+
+# OS and IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

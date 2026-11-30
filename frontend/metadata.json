@@ -1,0 +1,6 @@
+{
+  "name": "DineOS — Floor & Table Management",
+  "description": "Tablet-first restaurant POS and interactive floor & table management PWA for Urban Fork (Chandigarh & Mohali).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

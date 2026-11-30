@@ -1,0 +1,318 @@
+import type {
+  ActiveOrderSummary,
+  DataSourceMode,
+  FloorNotification,
+  FloorTable,
+  FloorZone,
+  KotStage,
+  NavSection,
+  OrderLineItem,
+  OrderState,
+  Outlet,
+  TableDerivedStatus,
+  TableShape,
+} from '@/src/features/floor/types/floor.types';
+
+export type UserRole = 'BRAND_ADMIN' | 'OUTLET_STAFF' | 'KITCHEN_STAFF';
+
+export interface StaffUser {
+  id: string;
+  name: string;
+  email: string;
+  password: string;
+  initials: string;
+  role: UserRole;
+  roleLabel: string;
+  pinCode: string;
+  /** True once a staff member updates their own lock PIN after initial Admin setup */
+  pinChangedByStaff?: boolean;
+  assignedOutletIds: string[];
+  isActive: boolean;
+}
+
+export type DiscountScope = 'ALL' | string[];
+
+export interface MenuCategory {
+  id: string;
+  name: string;
+  displayOrder: number;
+  isActive: boolean;
+  /** Optional promotional category discount percentage (0 - 90) managed by Brand Admin */
+  discountPercent: number;
+  /** 'ALL' for all outlets or an array of selected outletIds */
+  discountScope: DiscountScope;
+}
+
+export interface MenuItem {
+  id: string;
+  categoryId: string;
+  name: string;
+  description: string;
+  basePrice: number;
+  gstRate: number;
+  imageUrl?: string;
+  isActive: boolean;
+  isVeg: boolean;
+  /** Optional item-level discount percentage (0 - 90) managed by Brand Admin (takes precedence over category discount when active for outlet) */
+  discountPercent: number;
+  /** 'ALL' for all outlets or an array of selected outletIds */
+  discountScope: DiscountScope;
+  /** Independent per-outlet availability map: outletId -> boolean */
+  outletAvailability: Record<string, boolean>;
+}
+
+export interface EffectiveItemPricing {
+  basePrice: number;
+  effectivePrice: number;
+  discountPercent: number;
+  discountSource: 'ITEM' | 'CATEGORY' | 'NONE';
+  discountScope: DiscountScope;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  outletId: string | 'ALL';
+  category: 'OUTLET' | 'FLOOR' | 'MENU' | 'INVENTORY' | 'STAFF' | 'ORDER';
+  action: string;
+  detail: string;
+  actorName: string;
+  createdAt: string;
+}
+
+export type BaseUnit = 'g' | 'ml' | 'piece';
+
+export interface Ingredient {
+  id: string;
+  name: string;
+  baseUnit: BaseUnit;
+  lowStockThreshold: number;
+  /** Independent per-outlet balances: outletId -> numeric quantity */
+  outletBalances: Record<string, number>;
+}
+
+export interface RecipeComponent {
+  ingredientId: string;
+  quantityPerUnit: number;
+}
+
+export type MovementType =
+  | 'OPENING'
+  | 'ADDITION'
+  | 'MANUAL_ADJUSTMENT'
+  | 'KOT_CONSUMPTION'
+  | 'CANCEL_REVERSAL';
+
+export interface InventoryMovement {
+  id: string;
+  outletId: string;
+  ingredientId: string;
+  ingredientName: string;
+  baseUnit: BaseUnit;
+  movementType: MovementType;
+  delta: number;
+  balanceAfter: number;
+  reason: string;
+  referenceCode?: string;
+  createdAt: string;
+  actorName: string;
+}
+
+export interface KotRecipeSnapshot {
+  ingredientId: string;
+  ingredientName: string;
+  baseUnit: BaseUnit;
+  quantityPerDish: number;
+}
+
+export interface KotLine {
+  id: string;
+  orderLineId: string;
+  itemId: string;
+  nameSnapshot: string;
+  quantity: number;
+  cancelledQuantity: number;
+  notes?: string;
+  recipeSnapshot: KotRecipeSnapshot[];
+}
+
+export type KotStatus = 'NEW' | 'PREPARING' | 'READY' | 'CANCELLED';
+
+export interface KitchenTicket {
+  id: string;
+  kotNumber: string;
+  outletId: string;
+  orderId: string;
+  orderNumber: string;
+  orderType: 'DINE_IN' | 'TAKEAWAY';
+  tableNumber?: string;
+  customerLabel?: string;
+  status: KotStatus;
+  createdAt: string;
+  startedAt?: string;
+  readyAt?: string;
+  stockDeducted: boolean;
+  lines: KotLine[];
+}
+
+export type PaymentMethod = 'CASH' | 'UPI' | 'CARD';
+
+export interface PaymentRecord {
+  id: string;
+  outletId: string;
+  orderId: string;
+  billNumber: string;
+  method: PaymentMethod;
+  amount: number;
+  reference?: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export interface OrderDiscount {
+  type: 'NONE' | 'FIXED' | 'PERCENT';
+  value: number;
+  label?: string;
+}
+
+export interface ManagedOrderLine extends OrderLineItem {
+  submittedQuantity: number;
+  cancelledQuantity: number;
+  categoryDiscountSnapshot: number;
+  cancelReason?: string;
+}
+
+export interface ManagedOrder {
+  id: string;
+  orderNumber: string;
+  outletId: string;
+  orderType: 'DINE_IN' | 'TAKEAWAY';
+  tableId: string | null;
+  tableNumber?: string;
+  customerLabel?: string;
+  guestCount: number;
+  state: OrderState;
+  openedAt: string;
+  closedAt?: string;
+  serverName: string;
+  notes?: string;
+  lines: ManagedOrderLine[];
+  discount: OrderDiscount;
+  billNumber?: string;
+  billFrozen: boolean;
+  payments: PaymentRecord[];
+}
+
+export interface BillCalculationLine {
+  orderLineId: string;
+  name: string;
+  chargeableQty: number;
+  unitPrice: number;
+  taxRate: number;
+  lineBase: number;
+  discountShare: number;
+  netBase: number;
+  taxAmount: number;
+  lineTotal: number;
+}
+
+export interface BillCalculation {
+  lines: BillCalculationLine[];
+  subtotal: number;
+  discountTotal: number;
+  taxableTotal: number;
+  taxTotal: number;
+  payableTotal: number;
+  paidTotal: number;
+  outstandingBalance: number;
+}
+
+export interface DashboardMetrics {
+  collectedRevenue: number;
+  closedOrderCount: number;
+  averageOrderValue: number;
+  paymentBreakdown: Record<PaymentMethod, number>;
+  openOrdersCount: number;
+  pendingKotsCount: number;
+  lowStockCount: number;
+  outletBreakdown: Array<{
+    outletId: string;
+    outletName: string;
+    code: string;
+    collectedRevenue: number;
+    closedOrders: number;
+    openOrders: number;
+    lowStockCount: number;
+  }>;
+}
+
+export const ROLE_PERMISSIONS: Record<
+  UserRole,
+  {
+    allowedNav: NavSection[];
+    defaultNav: NavSection;
+    canSwitchOutlet: boolean;
+    canManageMenu: boolean;
+    canManageInventory: boolean;
+    canManageTables: boolean;
+    canManageStaff: boolean;
+    canViewPrices: boolean;
+    canOperatePos: boolean;
+    canOperateKds: boolean;
+    canUseLockScreen: boolean;
+  }
+> = {
+  BRAND_ADMIN: {
+    allowedNav: ['dashboard', 'menu', 'inventory', 'floor'],
+    defaultNav: 'dashboard',
+    canSwitchOutlet: true,
+    canManageMenu: true,
+    canManageInventory: true,
+    canManageTables: true,
+    canManageStaff: true,
+    canViewPrices: true,
+    canOperatePos: false,
+    canOperateKds: false,
+    canUseLockScreen: false,
+  },
+  OUTLET_STAFF: {
+    allowedNav: ['floor', 'orders'],
+    defaultNav: 'floor',
+    canSwitchOutlet: false,
+    canManageMenu: false,
+    canManageInventory: false,
+    canManageTables: false,
+    canManageStaff: false,
+    canViewPrices: true,
+    canOperatePos: true,
+    canOperateKds: false,
+    canUseLockScreen: true,
+  },
+  KITCHEN_STAFF: {
+    allowedNav: ['kitchen'],
+    defaultNav: 'kitchen',
+    canSwitchOutlet: false,
+    canManageMenu: false,
+    canManageInventory: false,
+    canManageTables: false,
+    canManageStaff: false,
+    canViewPrices: false,
+    canOperatePos: false,
+    canOperateKds: true,
+    canUseLockScreen: true,
+  },
+};
+
+export type {
+  ActiveOrderSummary,
+  DataSourceMode,
+  FloorNotification,
+  FloorTable,
+  FloorZone,
+  KotStage,
+  NavSection,
+  OrderLineItem,
+  OrderState,
+  Outlet,
+  TableDerivedStatus,
+  TableShape,
+};
