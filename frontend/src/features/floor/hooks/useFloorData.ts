@@ -35,13 +35,17 @@ export function useFloors(outletId: string) {
   });
 }
 
-export function useFloorTables(outletId: string, floorId: string) {
+export function useFloorTables(
+  outletId: string,
+  floorId: string,
+  refetchIntervalMs: number | false = 10_000,
+) {
   return useQuery({
     queryKey: floorQueryKeys.tables(outletId, floorId),
     queryFn: () => floorService.fetchTables(outletId, floorId),
     enabled: Boolean(outletId && floorId),
     staleTime: 8_000,
-    refetchInterval: 10_000,
+    refetchInterval: refetchIntervalMs,
     retry: 1,
   });
 }

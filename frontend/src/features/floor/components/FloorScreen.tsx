@@ -25,7 +25,7 @@ import type {
   TableShape,
   TakeawayOrderResult,
 } from '../types/floor.types';
-import {AdminTableLayoutPanel} from './AdminTableLayoutPanel';
+import {AdminTableLayoutPanel, type TableDraftPreview} from './AdminTableLayoutPanel';
 import {FloorSelector} from './FloorSelector';
 import {NewTakeawayDrawer} from './NewTakeawayDrawer';
 import {SelectedTablePanel} from './SelectedTablePanel';
@@ -128,6 +128,11 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
   const [editingFloorTarget, setEditingFloorTarget] = useState<FloorZone | null>(null);
   const [floorNameDraft, setFloorNameDraft] = useState('');
   const [floorInitialTables, setFloorInitialTables] = useState(4);
+  const [draftTablePreview, setDraftTablePreview] = useState<TableDraftPreview | null>(null);
+
+  useEffect(() => {
+    setDraftTablePreview(null);
+  }, [selectedFloorId, outlet?.id]);
 
   // Tick elapsed timers once every 30s without unnecessary re-renders
   useEffect(() => {
@@ -140,7 +145,22 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
     [floors, selectedFloorId],
   );
 
-  const effectiveTables = statePreview === 'empty' ? [] : tables;
+  const effectiveTables = useMemo(() => {
+    const base = statePreview === 'empty' ? [] : tables;
+    if (!isLayoutAdminMode || !draftTablePreview) return base;
+    return base.map((t) =>
+      t.id === draftTablePreview.tableId
+        ? {
+            ...t,
+            tableNumber: draftTablePreview.tableNumber,
+            capacity: draftTablePreview.capacity,
+            shape: draftTablePreview.shape,
+            width: draftTablePreview.width,
+            height: draftTablePreview.height,
+          }
+        : t,
+    );
+  }, [statePreview, tables, isLayoutAdminMode, draftTablePreview]);
   const counts = useMemo(() => computeFloorCounts(effectiveTables), [effectiveTables]);
 
   const filteredTables = useMemo(() => {
@@ -524,13 +544,17 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
               <AdminTableLayoutPanel
                 mode={isAddingTable ? 'create' : 'edit'}
                 table={selectedTable}
+                allFloorTables={tables}
                 floorId={activeFloor.id}
                 floorName={activeFloor.name}
+                onDraftChange={setDraftTablePreview}
                 onClose={() => {
+                  setDraftTablePreview(null);
                   onSelectTable(null);
                   setIsAddingTable(false);
                 }}
                 onSaveTable={(payload) => {
+                  setDraftTablePreview(null);
                   onUpdateTableLayout?.(payload);
                 }}
                 onCreateTable={(payload) => {

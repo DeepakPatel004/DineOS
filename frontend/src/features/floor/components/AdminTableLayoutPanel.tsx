@@ -1,12 +1,31 @@
 import React, {useEffect, useState} from 'react';
-import {Check, Minus, Plus, Trash2, Users, X} from 'lucide-react';
+import {AlertTriangle, Check, Eye, Minus, Plus, Trash2, Users, X} from 'lucide-react';
 import type {FloorTable, TableShape} from '../types/floor.types';
+
+export interface TableDraftPreview {
+  tableId: string;
+  tableNumber: string;
+  capacity: number;
+  shape: TableShape;
+  width: number;
+  height: number;
+}
+
+export const SHAPE_DEFAULT_DIMENSIONS: Record<TableShape, {width: number; height: number}> = {
+  round: {width: 100, height: 100},
+  square: {width: 108, height: 98},
+  rectangle: {width: 168, height: 94},
+  booth: {width: 124, height: 92},
+  'bar-top': {width: 108, height: 74},
+};
 
 interface AdminTableLayoutPanelProps {
   mode: 'edit' | 'create';
   table: FloorTable | null;
+  allFloorTables?: FloorTable[];
   floorId: string;
   floorName: string;
+  onDraftChange?: (draft: TableDraftPreview | null) => void;
   onClose: () => void;
   onSaveTable: (payload: {
     tableId: string;
@@ -32,12 +51,18 @@ const SHAPE_OPTIONS: Array<{value: TableShape; label: string}> = [
 ];
 
 const CAPACITY_PRESETS = [2, 4, 6, 8, 10];
+const CHAIR_BUFFER_PX = 20;
+const FLOOR_MAX_WIDTH = 1400;
+const FLOOR_MAX_HEIGHT = 900;
+const FLOOR_BORDER_PAD = 28;
 
 export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
   mode,
   table,
+  allFloorTables = [],
   floorId,
   floorName,
+  onDraftChange,
   onClose,
   onSaveTable,
   onCreateTable,
@@ -57,13 +82,61 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
       setCapacity(4);
       setShape('square');
     }
+    onDraftChange?.(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, table?.id, table?.tableNumber, table?.capacity, table?.shape]);
 
+  const emitDraft = (nextNum: string, nextCap: number, nextShape: TableShape) => {
+    if (mode !== 'edit' || !table) return;
+    const dims = SHAPE_DEFAULT_DIMENSIONS[nextShape] ?? {width: table.width, height: table.height};
+    onDraftChange?.({
+      tableId: table.id,
+      tableNumber: nextNum.trim() || table.tableNumber,
+      capacity: nextCap,
+      shape: nextShape,
+      width: dims.width,
+      height: dims.height,
+    });
+  };
+
   if (mode === 'edit' && !table) return null;
+
+  const previewDims =
+    SHAPE_DEFAULT_DIMENSIONS[shape] ?? {width: table?.width ?? 108, height: table?.height ?? 98};
+
+  const isDirty =
+    mode === 'edit' &&
+    Boolean(table) &&
+    (tableNumber.trim() !== table!.tableNumber ||
+      capacity !== table!.capacity ||
+      shape !== table!.shape);
+
+  // Live pre-save validation warning (matches backend bounds + overlap rules)
+  let previewConflict: string | null = null;
+  if (mode === 'edit' && table) {
+    const minX = Math.ceil(previewDims.width / 2 + FLOOR_BORDER_PAD);
+    const maxX = Math.floor(FLOOR_MAX_WIDTH - previewDims.width / 2 - FLOOR_BORDER_PAD);
+    const minY = Math.ceil(previewDims.height / 2 + FLOOR_BORDER_PAD);
+    const maxY = Math.floor(FLOOR_MAX_HEIGHT - previewDims.height / 2 - FLOOR_BORDER_PAD);
+    if (table.x < minX || table.x > maxX || table.y < minY || table.y > maxY) {
+      previewConflict = 'Resized table crosses floor edge — drag slightly inward before saving.';
+    } else {
+      const hit = allFloorTables.find(
+        (other) =>
+          other.id !== table.id &&
+          Math.abs(table.x - other.x) < (previewDims.width + other.width) / 2 + CHAIR_BUFFER_PX &&
+          Math.abs(table.y - other.y) < (previewDims.height + other.height) / 2 + CHAIR_BUFFER_PX,
+      );
+      if (hit) {
+        previewConflict = `New shape overlaps ${hit.tableNumber} — drag table slightly apart before saving.`;
+      }
+    }
+  }
 
   const handleEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!table || !tableNumber.trim()) return;
+    onDraftChange?.(null);
     onSaveTable({
       tableId: table.id,
       tableNumber: tableNumber.trim(),
@@ -90,15 +163,26 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-3 border-b border-[#E5E7EB] px-4 py-3">
-        <div className="flex items-baseline gap-2">
-          <h2 className="font-[family-name:var(--font-display)] text-lg font-bold tracking-[-0.02em] text-[#202124]">
-            {mode === 'create' ? 'Add Table' : `Table ${table?.tableNumber}`}
-          </h2>
-          <span className="text-xs text-[#737780]">{floorName}</span>
+        <div>
+          <div className="flex items-baseline gap-2">
+            <h2 className="font-[family-name:var(--font-display)] text-lg font-bold tracking-[-0.02em] text-[#202124]">
+              {mode === 'create' ? 'Add Table' : `Table ${tableNumber || table?.tableNumber}`}
+            </h2>
+            <span className="text-xs text-[#737780]">{floorName}</span>
+          </div>
+          {isDirty && (
+            <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-[#E85D35]">
+              <Eye className="h-3 w-3" />
+              Live preview on map · click Save to keep
+            </div>
+          )}
         </div>
         <button
           type="button"
-          onClick={onClose}
+          onClick={() => {
+            onDraftChange?.(null);
+            onClose();
+          }}
           aria-label="Close layout panel"
           className="flex h-10 w-10 items-center justify-center rounded-lg text-[#737780] transition-colors hover:bg-[#F5F6F8] hover:text-[#202124] focus-visible:outline-2 focus-visible:outline-[#E85D35]"
         >
@@ -112,7 +196,6 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
         className="flex min-h-0 flex-1 flex-col justify-between overflow-y-auto p-4 dine-scroll"
       >
         <div className="space-y-4">
-          {/* Editable Table Number (both Create and Edit modes) */}
           <div>
             <label htmlFor="admin-table-number" className="block text-xs font-semibold text-[#202124]">
               Table Number
@@ -123,13 +206,16 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
               required
               maxLength={10}
               value={tableNumber}
-              onChange={(e) => setTableNumber(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setTableNumber(next);
+                emitDraft(next, capacity, shape);
+              }}
               placeholder="e.g., T15 or VIP1"
               className="mt-1.5 h-11 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 font-mono text-sm uppercase text-[#202124] placeholder:normal-case placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:outline-none"
             />
           </div>
 
-          {/* Seating Capacity Stepper */}
           <div>
             <label className="block text-xs font-semibold text-[#202124]">
               Seating Capacity
@@ -137,7 +223,11 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
             <div className="mt-2 flex items-center justify-between rounded-xl border border-[#E5E7EB] bg-white p-2">
               <button
                 type="button"
-                onClick={() => setCapacity((c) => Math.max(2, c - 1))}
+                onClick={() => {
+                  const nextCap = Math.max(2, capacity - 1);
+                  setCapacity(nextCap);
+                  emitDraft(tableNumber, nextCap, shape);
+                }}
                 disabled={capacity <= 2}
                 aria-label="Decrease seats"
                 className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#F5F6F8] text-[#202124] transition-colors hover:bg-[#ECEEF2] disabled:opacity-40"
@@ -153,7 +243,11 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setCapacity((c) => Math.min(10, c + 1))}
+                onClick={() => {
+                  const nextCap = Math.min(10, capacity + 1);
+                  setCapacity(nextCap);
+                  emitDraft(tableNumber, nextCap, shape);
+                }}
                 disabled={capacity >= 10}
                 aria-label="Increase seats"
                 className="flex h-12 w-12 items-center justify-center rounded-lg bg-[#F5F6F8] text-[#202124] transition-colors hover:bg-[#ECEEF2] active:scale-[0.96] disabled:opacity-40"
@@ -167,7 +261,10 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
                 <button
                   key={num}
                   type="button"
-                  onClick={() => setCapacity(num)}
+                  onClick={() => {
+                    setCapacity(num);
+                    emitDraft(tableNumber, num, shape);
+                  }}
                   className={`min-h-[44px] rounded-lg border font-mono text-sm font-semibold transition-all active:scale-[0.96] tabular-nums ${
                     capacity === num
                       ? 'border-[#202124] bg-[#202124] text-white'
@@ -180,7 +277,6 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
             </div>
           </div>
 
-          {/* Table Shape */}
           <div>
             <label className="block text-xs font-semibold text-[#202124]">Shape</label>
             <div className="mt-2 grid grid-cols-2 gap-1.5">
@@ -188,7 +284,10 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
                 <button
                   key={opt.value}
                   type="button"
-                  onClick={() => setShape(opt.value)}
+                  onClick={() => {
+                    setShape(opt.value);
+                    emitDraft(tableNumber, capacity, opt.value);
+                  }}
                   className={`flex min-h-[44px] items-center justify-center rounded-lg border px-3 text-xs font-semibold transition-all active:scale-[0.97] ${
                     shape === opt.value
                       ? 'border-[#E85D35] bg-[#FFF4F0] text-[#E85D35]'
@@ -200,13 +299,20 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
               ))}
             </div>
           </div>
+
+          {previewConflict && (
+            <div className="flex items-start gap-2 rounded-lg border border-[#F6D79A] bg-[#FFF9ED] p-2.5 text-[11px] font-medium text-[#B96C08]">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{previewConflict}</span>
+            </div>
+          )}
         </div>
 
-        {/* Footer Actions */}
         <div className="mt-5 space-y-2 border-t border-[#E5E7EB] pt-3.5">
           <button
             type="submit"
-            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D35] px-4 text-sm font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98]"
+            disabled={Boolean(previewConflict)}
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D35] px-4 text-sm font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {mode === 'create' ? (
               <>
@@ -216,7 +322,7 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
             ) : (
               <>
                 <Check className="h-4 w-4" />
-                Save
+                Save Changes
               </>
             )}
           </button>
@@ -224,7 +330,10 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
           {mode === 'edit' && table && (
             <button
               type="button"
-              onClick={() => onRemoveTable(table.id)}
+              onClick={() => {
+                onDraftChange?.(null);
+                onRemoveTable(table.id);
+              }}
               className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#E5E7EB] bg-white px-4 text-xs font-semibold text-[#B84220] transition-colors hover:border-[#F5C3B3] hover:bg-[#FFF4F0]"
             >
               <Trash2 className="h-3.5 w-3.5" />

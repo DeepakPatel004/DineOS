@@ -183,7 +183,12 @@ function DineOSWorkspace() {
   const effectiveFloorId =
     floors.find((f) => f.id === selectedFloorId)?.id ?? floors[0]?.id ?? '';
 
-  const tablesQuery = useFloorTables(effectiveOutletId, effectiveFloorId);
+  const isAdminLayoutMode = permissions.canManageTables && !permissions.canOperatePos;
+  const tablesQuery = useFloorTables(
+    effectiveOutletId,
+    effectiveFloorId,
+    isAdminLayoutMode ? false : 10_000,
+  );
   const notificationsQuery = useFloorNotifications(effectiveOutletId);
 
   // Role-specific live notification sources
@@ -204,15 +209,14 @@ function DineOSWorkspace() {
     staleTime: 20_000,
   });
 
+  // Shares ['kitchen-tickets', effectiveOutletId] cache key with KitchenKdsScreen so zero duplicate polls occur
   const kitchenTicketsNotifQuery = useQuery({
-    queryKey: ['kitchen-notifications', effectiveOutletId],
-    queryFn: async () => {
-      const tickets = await liveApi.listKitchenTickets(effectiveOutletId);
-      return liveApi.buildKitchenNotifications(tickets);
-    },
+    queryKey: ['kitchen-tickets', effectiveOutletId],
+    queryFn: () => liveApi.listKitchenTickets(effectiveOutletId),
+    select: (tickets) => liveApi.buildKitchenNotifications(tickets),
     enabled: Boolean(currentUser && currentUser.role === 'KITCHEN_STAFF' && effectiveOutletId),
-    staleTime: 10_000,
-    refetchInterval: 10_000,
+    staleTime: 4_000,
+    refetchInterval: 5_000,
   });
 
   // Floor Mutations
