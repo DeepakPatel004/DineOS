@@ -131,6 +131,29 @@ export function createMenuController(menuService) {
       }
     },
 
+    async getImageUploadSignature(req, res, next) {
+      try {
+        const signature = await menuService.getImageUploadSignature({
+          fileName: req.body?.fileName,
+        });
+        return sendSuccess(res, signature);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async uploadDishImage(req, res, next) {
+      try {
+        const result = await menuService.uploadDishImage({
+          actor: req.user,
+          input: req.body,
+        });
+        return sendSuccess(res, result, 201);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
     async deactivateItem(req, res, next) {
       try {
         const item = await menuService.deactivateItem({

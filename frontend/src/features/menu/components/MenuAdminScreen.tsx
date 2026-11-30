@@ -20,6 +20,7 @@ import type {
   MenuItem,
   Outlet,
 } from '@/src/features/operations/types/operations.types';
+import {apiClient} from '@/src/services/api-client';
 import {formatINR} from '@/src/utils/format';
 
 interface MenuAdminScreenProps {
@@ -72,6 +73,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   const [dishVeg, setDishVeg] = useState(true);
   const [dishImageUrl, setDishImageUrl] = useState('');
   const [imageError, setImageError] = useState<string | null>(null);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const effectivePreviewOutletId = outlets.some((o) => o.id === previewOutletId)
@@ -296,8 +298,9 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     if (!file) return;
     setImageError(null);
 
-    if (!file.type.startsWith('image/')) {
-      setImageError('Please select a valid image file (JPG, PNG, or WebP).');
+    const allowedTypes = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
+    if (!allowedTypes.has(file.type.toLowerCase())) {
+      setImageError('Please select a valid JPG, PNG, WebP, or GIF image file.');
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
@@ -306,9 +309,40 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     }
 
     const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setDishImageUrl(reader.result);
+    reader.onload = async () => {
+      if (typeof reader.result !== 'string') return;
+      const dataUrl = reader.result;
+
+      if (!apiClient.isConfigured()) {
+        setDishImageUrl(dataUrl);
+        return;
+      }
+
+      setIsUploadingImage(true);
+      try {
+        const res = await apiClient.post<{
+          data?: {imageUrl?: string};
+          imageUrl?: string;
+        }>('/api/menu/images/upload', {
+          imageDataUrl: dataUrl,
+          fileName: file.name,
+        });
+        const uploadedUrl = res?.data?.imageUrl ?? res?.imageUrl;
+        if (!uploadedUrl) {
+          throw new Error('Upload succeeded but no image URL was returned.');
+        }
+        setDishImageUrl(uploadedUrl);
+        onNotify({
+          title: 'Dish photo uploaded',
+          description: 'Image hosted on Cloudinary CDN and ready to save.',
+          tone: 'success',
+        });
+      } catch (err) {
+        setImageError(
+          err instanceof Error ? err.message : 'Failed to upload image to Cloudinary.',
+        );
+      } finally {
+        setIsUploadingImage(false);
       }
     };
     reader.onerror = () => {
@@ -919,17 +953,18 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                       <input
                         ref={fileInputRef}
                         type="file"
-                        accept="image/*"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
                         onChange={handleImageFileSelect}
                         className="hidden"
                       />
                       <button
                         type="button"
+                        disabled={isUploadingImage}
                         onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8]"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8] disabled:opacity-60"
                       >
                         <Upload className="h-3.5 w-3.5" />
-                        Upload Image
+                        {isUploadingImage ? 'Uploading...' : 'Upload Image'}
                       </button>
                       {dishImageUrl && (
                         <button

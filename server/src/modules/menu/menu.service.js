@@ -375,7 +375,9 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
     async updateItemImage({ actor, itemId, input }) {
       const resolvedUrl = await imageStorage.resolveDishImageInput({
         imageUrl: input.imageUrl,
+        imageDataUrl: input.imageDataUrl,
         hasBinaryUpload: Boolean(input.binaryUpload),
+        fileName: input.fileName,
       });
 
       return withTransaction(dbPool, async (client) => {
@@ -400,6 +402,34 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
         const updated = await menuRepo.findBrandMenuItemById(client, itemId, actor.brandId);
         return mapBrandMenuItem(updated);
       });
+    },
+
+    async getImageUploadSignature({ fileName } = {}) {
+      return imageStorage.generateUploadSignature({ fileName });
+    },
+
+    async uploadDishImage({ actor, input }) {
+      const uploaded = await imageStorage.uploadDataUrl({
+        dataUrl: input.imageDataUrl,
+        fileName: input.fileName || 'dish-photo',
+      });
+
+      await withTransaction(dbPool, async (client) => {
+        await menuRepo.writeAuditLog(client, {
+          brandId: actor.brandId,
+          actorUserId: actor.id,
+          action: 'DISH_IMAGE_UPLOADED',
+          entityType: 'menu_image',
+          metadata: {
+            provider: 'CLOUDINARY',
+            publicId: uploaded.publicId,
+            bytes: uploaded.bytes,
+            format: uploaded.format,
+          },
+        });
+      });
+
+      return uploaded;
     },
 
     async deactivateItem({ actor, itemId }) {

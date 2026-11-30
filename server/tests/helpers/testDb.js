@@ -3,8 +3,19 @@ import { runMigrations } from '../../src/common/db/migrate.js';
 import { createPool } from '../../src/common/db/pool.js';
 import { loadEnv } from '../../src/config/env.js';
 
-export function getTestDbEnv() {
-  return loadEnv({ ...process.env, NODE_ENV: 'test' });
+export function getTestDbEnv({ enableCloudinary = false } = {}) {
+  return loadEnv({
+    ...process.env,
+    NODE_ENV: 'test',
+    ...(enableCloudinary
+      ? {}
+      : {
+          CLOUDINARY_URL: '',
+          CLOUDINARY_CLOUD_NAME: '',
+          CLOUDINARY_API_KEY: '',
+          CLOUDINARY_API_SECRET: '',
+        }),
+  });
 }
 
 export function createTestPool() {

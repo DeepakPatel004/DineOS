@@ -60,7 +60,7 @@ const createItemSchema = z.object({
   description: z.string().trim().max(500).default(''),
   basePrice: z.coerce.number().min(0).max(1_000_000),
   taxRate: z.coerce.number().min(0).max(100),
-  imageUrl: z.string().trim().max(1000).nullable().optional(),
+  imageUrl: z.string().trim().max(3_000_000).nullable().optional(),
   isVeg: z.boolean().default(true),
   isActive: z.boolean().default(true),
   availableOutletIds: z.array(z.string().uuid()).default([]),
@@ -73,7 +73,7 @@ const updateItemSchema = z
     description: z.string().trim().max(500).optional(),
     basePrice: z.coerce.number().min(0).max(1_000_000).optional(),
     taxRate: z.coerce.number().min(0).max(100).optional(),
-    imageUrl: z.string().trim().max(1000).nullable().optional(),
+    imageUrl: z.string().trim().max(3_000_000).nullable().optional(),
     isVeg: z.boolean().optional(),
     isActive: z.boolean().optional(),
   })
@@ -94,8 +94,21 @@ const outletAvailabilityBodySchema = z.object({
 });
 
 const imageUpdateSchema = z.object({
-  imageUrl: z.string().trim().max(1000).nullable().optional(),
+  imageUrl: z.string().trim().max(3_000_000).nullable().optional(),
+  imageDataUrl: z.string().trim().max(3_000_000).optional(),
+  fileName: z.string().trim().max(120).optional(),
   binaryUpload: z.boolean().optional(),
+});
+
+const uploadSignatureSchema = z
+  .object({
+    fileName: z.string().trim().max(120).optional(),
+  })
+  .optional();
+
+const uploadImageSchema = z.object({
+  imageDataUrl: z.string().trim().min(10).max(3_000_000),
+  fileName: z.string().trim().max(120).optional(),
 });
 
 const outletMenuQuerySchema = z.object({
@@ -103,16 +116,16 @@ const outletMenuQuerySchema = z.object({
   onlyOrderable: boolQuerySchema,
 });
 
-function buildMenuController(dbPool) {
+function buildMenuController({ env, dbPool, imageStorage }) {
   const repo = createMenuRepo(dbPool);
-  const imageStorage = createImageStorageProvider();
-  const service = createMenuService({ menuRepo: repo, dbPool, imageStorage });
+  const resolvedStorage = imageStorage || createImageStorageProvider({ cloudinary: env?.cloudinary });
+  const service = createMenuService({ menuRepo: repo, dbPool, imageStorage: resolvedStorage });
   return createMenuController(service);
 }
 
-export function createMenuRouter({ env, dbPool }) {
+export function createMenuRouter({ env, dbPool, imageStorage } = {}) {
   const router = Router();
-  const controller = buildMenuController(dbPool);
+  const controller = buildMenuController({ env, dbPool, imageStorage });
 
   router.use(
     authenticate({ env, dbPool }),
@@ -160,6 +173,18 @@ export function createMenuRouter({ env, dbPool }) {
     controller.setAvailability
   );
   router.post(
+    '/images/signature',
+    requireRole('BRAND_ADMIN'),
+    validate({ body: uploadSignatureSchema }),
+    controller.getImageUploadSignature
+  );
+  router.post(
+    '/images/upload',
+    requireRole('BRAND_ADMIN'),
+    validate({ body: uploadImageSchema }),
+    controller.uploadDishImage
+  );
+  router.post(
     '/items/:itemId/image',
     requireRole('BRAND_ADMIN'),
     validate({ params: itemIdParamsSchema, body: imageUpdateSchema }),
@@ -175,9 +200,9 @@ export function createMenuRouter({ env, dbPool }) {
   return router;
 }
 
-export function createOutletMenuRouter({ env, dbPool }) {
+export function createOutletMenuRouter({ env, dbPool, imageStorage } = {}) {
   const router = Router({ mergeParams: true });
-  const controller = buildMenuController(dbPool);
+  const controller = buildMenuController({ env, dbPool, imageStorage });
 
   router.use(
     authenticate({ env, dbPool }),

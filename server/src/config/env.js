@@ -27,7 +27,43 @@ const envSchema = z.object({
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  CLOUDINARY_URL: z.string().optional(),
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
+  CLOUDINARY_FOLDER: z.string().default('dineos/dishes'),
 });
+
+export function parseCloudinaryConfig(rawData) {
+  const folder = (rawData.CLOUDINARY_FOLDER || 'dineos/dishes').trim() || 'dineos/dishes';
+  const rawUrl = rawData.CLOUDINARY_URL?.trim();
+
+  if (rawUrl) {
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new Error('Invalid CLOUDINARY_URL format. Expected cloudinary://api_key:api_secret@cloud_name');
+    }
+    if (parsed.protocol !== 'cloudinary:' || !parsed.username || !parsed.password || !parsed.hostname) {
+      throw new Error('Invalid CLOUDINARY_URL format. Expected cloudinary://api_key:api_secret@cloud_name');
+    }
+    return {
+      cloudName: decodeURIComponent(parsed.hostname),
+      apiKey: decodeURIComponent(parsed.username),
+      apiSecret: decodeURIComponent(parsed.password),
+      folder,
+    };
+  }
+
+  const cloudName = rawData.CLOUDINARY_CLOUD_NAME?.trim();
+  const apiKey = rawData.CLOUDINARY_API_KEY?.trim();
+  const apiSecret = rawData.CLOUDINARY_API_SECRET?.trim();
+  if (cloudName && apiKey && apiSecret) {
+    return { cloudName, apiKey, apiSecret, folder };
+  }
+  return null;
+}
 
 export function loadEnv(rawEnv = process.env) {
   const parsed = envSchema.safeParse(rawEnv);
@@ -59,6 +95,8 @@ export function loadEnv(rawEnv = process.env) {
         ? false
         : Boolean(activeDatabaseUrl && activeDatabaseUrl.includes('sslmode=require'));
 
+  const cloudinary = parseCloudinaryConfig(data);
+
   return {
     nodeEnv: data.NODE_ENV,
     isProduction: data.NODE_ENV === 'production',
@@ -73,5 +111,6 @@ export function loadEnv(rawEnv = process.env) {
     razorpayKeyId: data.RAZORPAY_KEY_ID || null,
     razorpayKeySecret: data.RAZORPAY_KEY_SECRET || null,
     razorpayWebhookSecret: data.RAZORPAY_WEBHOOK_SECRET || null,
+    cloudinary,
   };
 }
