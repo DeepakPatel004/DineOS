@@ -9,6 +9,7 @@ import {
   createOutletPaymentsRouter,
   createPaymentsRouter,
 } from './modules/billing/billing.routes.js';
+import { createDashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import { createHealthRouter } from './modules/health/health.routes.js';
 import {
   createInventoryRouter,
@@ -80,6 +81,7 @@ export function createApp({ env, dbPool, healthChecker, razorpayClient } = {}) {
     app.use('/api/tables', createTablesRouter({ env: activeEnv, dbPool }));
     app.use('/api/users', createUsersRouter({ env: activeEnv, dbPool }));
     app.use('/api/audit-logs', createAuditLogsRouter({ env: activeEnv, dbPool }));
+    app.use('/api/dashboard', createDashboardRouter({ env: activeEnv, dbPool }));
   }
 
   app.use(notFoundHandler);
