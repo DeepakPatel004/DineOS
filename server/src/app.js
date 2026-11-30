@@ -4,6 +4,11 @@ import helmet from 'helmet';
 import { errorHandler, notFoundHandler } from './common/errors/errorHandler.js';
 import { requestLogger } from './common/middleware/requestLogger.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
+import {
+  createOrderBillingRouter,
+  createOutletPaymentsRouter,
+  createPaymentsRouter,
+} from './modules/billing/billing.routes.js';
 import { createHealthRouter } from './modules/health/health.routes.js';
 import {
   createInventoryRouter,
@@ -17,7 +22,7 @@ import { createOutletsRouter } from './modules/outlets/outlets.routes.js';
 import { createOutletTablesRouter, createTablesRouter } from './modules/tables/tables.routes.js';
 import { createAuditLogsRouter, createUsersRouter } from './modules/users/users.routes.js';
 
-export function createApp({ env, dbPool, healthChecker } = {}) {
+export function createApp({ env, dbPool, healthChecker, razorpayClient } = {}) {
   const app = express();
   const activeEnv = env || { nodeEnv: 'development' };
 
@@ -32,7 +37,16 @@ export function createApp({ env, dbPool, healthChecker } = {}) {
       credentials: true,
     })
   );
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        if (req.originalUrl && req.originalUrl.startsWith('/api/payments/razorpay/webhook')) {
+          req.rawBody = buf.toString('utf8');
+        }
+      },
+    })
+  );
 
   if (!activeEnv.isTest) {
     app.use(requestLogger);
@@ -54,11 +68,14 @@ export function createApp({ env, dbPool, healthChecker } = {}) {
     app.use('/api/outlets/:outletId/orders', createOutletOrdersRouter({ env: activeEnv, dbPool }));
     app.use('/api/outlets/:outletId/kitchen', createOutletKitchenRouter({ env: activeEnv, dbPool }));
     app.use('/api/outlets/:outletId/inventory', createOutletInventoryRouter({ env: activeEnv, dbPool }));
+    app.use('/api/outlets/:outletId/payments', createOutletPaymentsRouter({ env: activeEnv, dbPool, razorpayClient }));
     app.use('/api/outlets/:outletId', createOutletTablesRouter({ env: activeEnv, dbPool }));
     app.use('/api/menu/items/:itemId/recipe', createRecipeRouter({ env: activeEnv, dbPool }));
     app.use('/api/menu', createMenuRouter({ env: activeEnv, dbPool }));
     app.use('/api/inventory', createInventoryRouter({ env: activeEnv, dbPool }));
     app.use('/api/orders', createOrdersRouter({ env: activeEnv, dbPool }));
+    app.use('/api/orders', createOrderBillingRouter({ env: activeEnv, dbPool, razorpayClient }));
+    app.use('/api/payments', createPaymentsRouter({ env: activeEnv, dbPool, razorpayClient }));
     app.use('/api/kitchen', createKitchenRouter({ env: activeEnv, dbPool }));
     app.use('/api/tables', createTablesRouter({ env: activeEnv, dbPool }));
     app.use('/api/users', createUsersRouter({ env: activeEnv, dbPool }));

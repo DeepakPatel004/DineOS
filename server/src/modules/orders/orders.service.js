@@ -34,15 +34,7 @@ function mapOrderDetail({ order, lines, kots, cancellations }) {
     subtotalDec = subtotalDec.plus(lineBase);
     taxDec = taxDec.plus(lineTax);
 
-    async function lockAccessibleOrder(client, orderId, actor) {
-    const order = await ordersRepo.lockOrderById(client, orderId);
-    if (!order || !actor.accessibleOutletIds.includes(order.outlet_id)) {
-      throw notFound('Order not found.');
-    }
-    return order;
-  }
-
-  return {
+    return {
       id: l.id,
       orderId: l.order_id,
       menuItemId: l.menu_item_id,
@@ -64,14 +56,6 @@ function mapOrderDetail({ order, lines, kots, cancellations }) {
   });
 
   const totalDec = roundHalfUp2(subtotalDec.plus(taxDec));
-
-  async function lockAccessibleOrder(client, orderId, actor) {
-    const order = await ordersRepo.lockOrderById(client, orderId);
-    if (!order || !actor.accessibleOutletIds.includes(order.outlet_id)) {
-      throw notFound('Order not found.');
-    }
-    return order;
-  }
 
   return {
     id: order.id,
@@ -168,15 +152,7 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
       return rows.map((r) => {
         const subtotal = Number(r.subtotal || 0);
         const taxAmount = Number(r.tax_amount || 0);
-        async function lockAccessibleOrder(client, orderId, actor) {
-    const order = await ordersRepo.lockOrderById(client, orderId);
-    if (!order || !actor.accessibleOutletIds.includes(order.outlet_id)) {
-      throw notFound('Order not found.');
-    }
-    return order;
-  }
-
-  return {
+        return {
           id: r.id,
           outletId: r.outlet_id,
           orderNumber: r.order_number,
@@ -604,6 +580,9 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
         );
 
         if (order.status === 'DRAFT' || order.status === 'READY_FOR_BILLING') {
+          if (order.status === 'READY_FOR_BILLING') {
+            await ordersRepo.deleteUnfrozenBill(client, orderId);
+          }
           await ordersRepo.updateOrderFields(client, orderId, { status: 'ACTIVE' });
         }
 
@@ -623,15 +602,7 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           responseBody,
         });
 
-        async function lockAccessibleOrder(client, orderId, actor) {
-    const order = await ordersRepo.lockOrderById(client, orderId);
-    if (!order || !actor.accessibleOutletIds.includes(order.outlet_id)) {
-      throw notFound('Order not found.');
-    }
-    return order;
-  }
-
-  return {
+        return {
           statusCode: 201,
           data: responseBody,
           replayed: false,
@@ -734,7 +705,11 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           const readiness = await ordersRepo.checkOrderReadyForBilling(client, orderId);
           if (!readiness.has_unsubmitted && !readiness.has_unready && readiness.has_active_items) {
             await ordersRepo.updateOrderFields(client, orderId, { status: 'READY_FOR_BILLING' });
+          } else if (!readiness.has_active_items) {
+            await ordersRepo.deleteUnfrozenBill(client, orderId);
           }
+        } else if (order.status === 'READY_FOR_BILLING') {
+          await ordersRepo.deleteUnfrozenBill(client, orderId);
         }
 
         const detail = await ordersRepo.getOrderDetail(client, orderId);
@@ -745,15 +720,7 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
     async getOrderHistory({ actor, orderId }) {
       await assertOrderAccess(dbPool, orderId, actor);
       const history = await ordersRepo.getOrderHistory(dbPool, orderId);
-      async function lockAccessibleOrder(client, orderId, actor) {
-    const order = await ordersRepo.lockOrderById(client, orderId);
-    if (!order || !actor.accessibleOutletIds.includes(order.outlet_id)) {
-      throw notFound('Order not found.');
-    }
-    return order;
-  }
-
-  return {
+      return {
         orderId,
         kotStatusHistory: history.kotStatusHistory.map((h) => ({
           id: h.id,

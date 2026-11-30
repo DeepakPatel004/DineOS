@@ -618,5 +618,12 @@ export function createOrdersRepo(dbPool) {
         payments: payments.rows,
       };
     },
+
+    async deleteUnfrozenBill(client, orderId) {
+      await client.query(
+        'DELETE FROM bill WHERE order_id = $1 AND is_frozen = FALSE',
+        [orderId]
+      );
+    },
   };
 }

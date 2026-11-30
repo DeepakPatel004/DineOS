@@ -18,6 +18,7 @@ export function createTestPool() {
 export async function truncateAllTables(pool) {
   await pool.query(`
     TRUNCATE TABLE
+      payment_gateway_intent,
       payment,
       bill_line,
       bill,
