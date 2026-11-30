@@ -396,8 +396,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   const paymentMethods: Array<{key: PaymentMethod; label: string; barClass: string}> = [
     {key: 'UPI', label: 'UPI', barClass: 'bg-[#E85D35]'},
-    {key: 'CARD', label: 'Card', barClass: 'bg-[#202124]'},
     {key: 'CASH', label: 'Cash', barClass: 'bg-[#1E8E5A]'},
+    ...(metrics.paymentBreakdown.CARD > 0
+      ? [{key: 'CARD' as PaymentMethod, label: 'Card', barClass: 'bg-[#202124]'}]
+      : []),
   ];
 
   const getOutletLabel = (id: string) => {

@@ -50,6 +50,7 @@ interface OrdersPosScreenProps {
 export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   outletId,
   outletName,
+  currentUser,
   initialOrderId,
   onMutated,
   onNotify,
@@ -370,7 +371,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   };
 
   const handleRazorpayCheckout = async () => {
-    if (!activeOrder || isBusy || (payMethod !== 'UPI' && payMethod !== 'CARD')) return;
+    if (!activeOrder || isBusy || payMethod !== 'UPI') return;
     const amount = Number(payAmount);
     if (Number.isNaN(amount) || amount <= 0) {
       onNotify({title: 'Enter a valid payment amount', tone: 'warning'});
@@ -380,14 +381,14 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     setIsBusy(true);
     try {
       const gw = await liveApi.createRazorpayOrder(activeOrder.id, {
-        method: payMethod,
+        method: 'UPI',
         amount,
       });
 
       if (!window.Razorpay) {
         onNotify({
           title: 'Razorpay Checkout unavailable',
-          description: 'Use manual payment slip recording or ensure checkout.js loaded.',
+          description: 'Use manual UPI recording or ensure checkout.js loaded.',
           tone: 'warning',
         });
         return;
@@ -400,6 +401,25 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         name: 'Urban Fork · DineOS',
         description: `Bill ${gw.billNumber}`,
         order_id: gw.razorpayOrderId,
+        prefill: {
+          name: activeOrder.customerLabel || currentUser.name || 'DineOS Guest',
+          email: currentUser.email || 'pos@urbanfork.in',
+          contact: '9999999999',
+        },
+        config: {
+          display: {
+            blocks: {
+              upi_block: {
+                name: 'Pay using UPI',
+                instruments: [{method: 'upi'}],
+              },
+            },
+            sequence: ['block.upi_block'],
+            preferences: {
+              show_default_blocks: true,
+            },
+          },
+        },
         handler: async (resp: {
           razorpay_order_id: string;
           razorpay_payment_id: string;
@@ -410,13 +430,13 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
               razorpayOrderId: resp.razorpay_order_id,
               razorpayPaymentId: resp.razorpay_payment_id,
               razorpaySignature: resp.razorpay_signature,
-              method: payMethod,
+              method: 'UPI',
             });
             await refreshOrderQueries();
             const remaining = Number(verified.bill?.outstandingBalance ?? 0);
             setPayAmount(remaining > 0 ? remaining.toFixed(2) : '');
             onNotify({
-              title: `${formatINR(amount, true)} paid via Razorpay (${payMethod})`,
+              title: `${formatINR(amount, true)} paid via Razorpay (UPI)`,
               description:
                 remaining === 0
                   ? 'Bill settled in full — ready to close order.'
@@ -1226,8 +1246,8 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                         <label className="block text-xs font-semibold text-[#202124]">
                           Payment Method
                         </label>
-                        <div className="mt-1.5 grid grid-cols-3 gap-2">
-                          {(['UPI', 'CASH', 'CARD'] as PaymentMethod[]).map((method) => (
+                        <div className="mt-1.5 grid grid-cols-2 gap-2">
+                          {(['UPI', 'CASH'] as PaymentMethod[]).map((method) => (
                             <button
                               key={method}
                               type="button"
@@ -1279,7 +1299,11 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                           type="text"
                           value={payReference}
                           onChange={(e) => setPayReference(e.target.value)}
-                          placeholder="UPI UTR or last 4 card digits"
+                          placeholder={
+                            payMethod === 'UPI'
+                              ? 'UPI UTR / transaction ID (optional)'
+                              : 'Receipt / cash slip note (optional)'
+                          }
                           className="mt-1 h-10 w-full rounded-lg border border-[#D1D5DB] px-3 text-xs focus:border-[#E85D35] focus:outline-none"
                         />
                       </div>
@@ -1293,15 +1317,20 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                           <CreditCard className="h-4 w-4" />
                           Record {payMethod} Payment
                         </button>
-                        {(payMethod === 'UPI' || payMethod === 'CARD') && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={handleRazorpayCheckout}
-                            className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-[#202124] bg-[#202124] text-xs font-semibold text-white hover:bg-[#33353A] disabled:opacity-60"
-                          >
-                            Pay via Razorpay Test ({payMethod})
-                          </button>
+                        {payMethod === 'UPI' && (
+                          <div className="space-y-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={handleRazorpayCheckout}
+                              className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-[#202124] bg-[#202124] text-xs font-semibold text-white hover:bg-[#33353A] disabled:opacity-60"
+                            >
+                              Pay via Razorpay UPI (Test)
+                            </button>
+                            <p className="text-[11px] leading-snug text-[#737780]">
+                              Test UPI ID: <code className="font-mono text-[#202124]">success@razorpay</code>. If UPI is missing inside the popup, enable UPI under Razorpay Dashboard &rarr; Account &amp; Settings &rarr; Payment Methods.
+                            </p>
+                          </div>
                         )}
                       </div>
                     </form>
