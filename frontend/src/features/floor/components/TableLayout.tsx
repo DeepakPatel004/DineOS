@@ -1,4 +1,4 @@
-import React, {useMemo, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Maximize2, Minus, Move, Plus} from 'lucide-react';
 import type {ArchitecturalFixture, FloorTable, FloorZone} from '../types/floor.types';
 import {RestaurantTable} from './RestaurantTable';
@@ -54,7 +54,7 @@ function clientToSvgPoint(
 }
 
 const MIN_ZOOM = 0.75;
-const MAX_ZOOM = 1.45;
+const MAX_ZOOM = 2.0;
 const ZOOM_STEP = 0.15;
 
 const ArchitecturalFixtureItem: React.FC<{fixture: ArchitecturalFixture}> = ({fixture}) => {
@@ -182,7 +182,33 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
 }) => {
   const [zoom, setZoom] = useState(1);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const suppressBackdropClickRef = useRef(false);
+  const lockedFitScaleRef = useRef(1);
+  const [stageSize, setStageSize] = useState<{width: number; height: number}>({width: 0, height: 0});
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      setStageSize((prev) =>
+        Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+          ? prev
+          : {width: rect.width, height: rect.height},
+      );
+    };
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const dragSessionRef = useRef<{
     tableId: string;
@@ -210,24 +236,53 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
     collidesWith: string | null;
   } | null>(null);
 
-  // Dynamically expand viewBox if Admin adds or drags tables beyond the default 960×560 canvas
+  // Content-fitted viewBox: wraps active tables & fixtures tightly in POS view so tables stay large & legible,
+  // while leaving breathing room in Admin mode and expanding cleanly up to 1400×900 when dragging or adding tables.
   const {canvasWidth, canvasHeight} = useMemo(() => {
-    const baseW = floor?.canvasWidth ?? 960;
-    const baseH = floor?.canvasHeight ?? 560;
-    let maxRight = baseW;
-    let maxBottom = baseH;
+    const floorBaseW = Math.min(FLOOR_MAX_WIDTH, floor?.canvasWidth ?? 740);
+    const floorBaseH = Math.min(FLOOR_MAX_HEIGHT, floor?.canvasHeight ?? 440);
+
+    let contentRight = 0;
+    let contentBottom = 0;
+
+    for (const fixture of floor?.fixtures ?? []) {
+      contentRight = Math.max(contentRight, fixture.x + fixture.width + 44);
+      contentBottom = Math.max(contentBottom, fixture.y + fixture.height + 44);
+    }
 
     for (const t of tables) {
       const activeX = dragPreview?.tableId === t.id ? dragPreview.x : t.x;
       const activeY = dragPreview?.tableId === t.id ? dragPreview.y : t.y;
-      const right = activeX + t.width / 2 + 64;
-      const bottom = activeY + t.height / 2 + 68;
-      if (right > maxRight) maxRight = Math.ceil(right);
-      if (bottom > maxBottom) maxBottom = Math.ceil(bottom);
+      contentRight = Math.max(contentRight, Math.ceil(activeX + t.width / 2 + 56));
+      contentBottom = Math.max(contentBottom, Math.ceil(activeY + t.height / 2 + 58));
     }
 
-    return {canvasWidth: maxRight, canvasHeight: maxBottom};
-  }, [floor, tables, dragPreview]);
+    const minW = tables.length > 0 ? Math.max(660, Math.min(floorBaseW, 740)) : floorBaseW;
+    const minH = tables.length > 0 ? Math.max(330, Math.min(floorBaseH, 380)) : floorBaseH;
+    const adminPad = isLayoutAdminMode ? 88 : 0;
+
+    return {
+      canvasWidth: Math.min(FLOOR_MAX_WIDTH, Math.max(minW, contentRight + adminPad)),
+      canvasHeight: Math.min(FLOOR_MAX_HEIGHT, Math.max(minH, contentBottom + adminPad)),
+    };
+  }, [floor, tables, dragPreview, isLayoutAdminMode]);
+
+  const hasMeasuredStage = stageSize.width > 0 && stageSize.height > 0;
+  const stagePad = stageSize.width < 640 ? 16 : 24;
+  const availW = Math.max(220, stageSize.width - stagePad);
+  const availH = Math.max(180, stageSize.height - stagePad);
+  const computedFitScale = hasMeasuredStage
+    ? Math.min(1.65, Math.min(availW / canvasWidth, availH / canvasHeight))
+    : 1;
+
+  // Keep scale steady during an active table drag so tables never shrink under the pointer
+  const activeFitScale = dragPreview ? lockedFitScaleRef.current : computedFitScale;
+  if (!dragPreview) {
+    lockedFitScaleRef.current = computedFitScale;
+  }
+
+  const renderedWidth = hasMeasuredStage ? Math.max(200, Math.round(canvasWidth * activeFitScale * zoom)) : undefined;
+  const renderedHeight = hasMeasuredStage ? Math.max(150, Math.round(canvasHeight * activeFitScale * zoom)) : undefined;
 
   const handleZoomIn = () => setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))));
   const handleZoomOut = () => setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))));
@@ -348,11 +403,10 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#F5F6F8]">
-      {/* Scrollable Architectural Canvas Stage */}
+      {/* Responsive Fit-to-Viewport Architectural Canvas Stage */}
       <div
-        className={`flex h-full w-full justify-center overflow-auto p-2.5 sm:p-3 dine-scroll ${
-          zoom === 1 && canvasHeight <= 580 ? 'items-center' : 'items-start'
-        }`}
+        ref={stageRef}
+        className="flex h-full w-full overflow-auto p-2 sm:p-3 dine-scroll"
         onClick={() => {
           if (suppressBackdropClickRef.current) {
             suppressBackdropClickRef.current = false;
@@ -362,19 +416,25 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
         }}
       >
         <div
-          className="relative shrink-0 transition-[width] duration-150 ease-out"
-          style={{
-            width: zoom === 1 ? '100%' : `${Math.round(zoom * 100)}%`,
-            maxWidth: zoom === 1 ? `${Math.max(1100, canvasWidth + 80)}px` : 'none',
-          }}
+          className={`relative m-auto shrink-0 ${
+            dragPreview ? '' : 'transition-[width,height] duration-150 ease-out'
+          }`}
+          style={
+            renderedWidth && renderedHeight
+              ? {width: `${renderedWidth}px`, height: `${renderedHeight}px`}
+              : {width: '100%', maxWidth: `${canvasWidth}px`}
+          }
         >
           <svg
             ref={svgRef}
             viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}
+            preserveAspectRatio="xMidYMid meet"
             onPointerMove={handleSvgPointerMove}
             onPointerUp={finishDragSession}
             onPointerCancel={finishDragSession}
-            className="block h-auto w-full select-none rounded-2xl border border-[#DDE1E8] bg-white shadow-xs"
+            className={`block select-none rounded-2xl border border-[#DDE1E8] bg-white shadow-xs ${
+              renderedWidth && renderedHeight ? 'h-full w-full' : 'h-auto w-full'
+            }`}
             role="img"
             aria-label={`${floor?.name ?? 'Floor'} architectural table plan`}
           >

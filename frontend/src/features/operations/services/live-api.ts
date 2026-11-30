@@ -34,8 +34,8 @@ const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 const DEFAULT_FLOOR_FIXTURES: ArchitecturalFixture[] = [
-  {id: 'fix-entrance', kind: 'entrance', label: 'MAIN ENTRANCE', x: 560, y: 24, width: 220, height: 34},
-  {id: 'fix-kitchen', kind: 'kitchen-pass', label: 'KITCHEN PASS', x: 1030, y: 24, width: 320, height: 42},
+  {id: 'fix-entrance', kind: 'entrance', label: 'MAIN ENTRANCE', x: 110, y: 24, width: 185, height: 32},
+  {id: 'fix-kitchen', kind: 'kitchen-pass', label: 'KITCHEN PASS', x: 420, y: 24, width: 230, height: 36},
 ];
 
 function computeInitials(name: string): string {
@@ -97,8 +97,8 @@ export function mapApiFloor(raw: any, outletId: string): FloorZone {
       .toUpperCase()
       .slice(0, 3) || 'FLR',
     description: `${raw.tableCount ?? 0} tables`,
-    canvasWidth: 1400,
-    canvasHeight: 900,
+    canvasWidth: 740,
+    canvasHeight: 440,
     fixtures: DEFAULT_FLOOR_FIXTURES,
   };
 }
