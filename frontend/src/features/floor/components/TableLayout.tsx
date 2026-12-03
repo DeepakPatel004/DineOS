@@ -228,6 +228,7 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
     hasMoved: boolean;
   } | null>(null);
 
+  const dragCanvasLockRef = useRef<{canvasWidth: number; canvasHeight: number} | null>(null);
   const [dragPreview, setDragPreview] = useState<{
     tableId: string;
     tableNumber: string;
@@ -235,10 +236,29 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
     y: number;
     collidesWith: string | null;
   } | null>(null);
+  const [pendingMove, setPendingMove] = useState<{
+    tableId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!pendingMove) return;
+    const match = tables.find((t) => t.id === pendingMove.tableId);
+    if (!match || (match.x === pendingMove.x && match.y === pendingMove.y)) {
+      setPendingMove(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setPendingMove(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [tables, pendingMove]);
 
   // Content-fitted viewBox: wraps active tables & fixtures tightly in POS view so tables stay large & legible,
   // while leaving breathing room in Admin mode and expanding cleanly up to 1400×900 when dragging or adding tables.
   const {canvasWidth, canvasHeight} = useMemo(() => {
+    if (dragPreview && dragCanvasLockRef.current) {
+      return dragCanvasLockRef.current;
+    }
     const floorBaseW = Math.min(FLOOR_MAX_WIDTH, floor?.canvasWidth ?? 740);
     const floorBaseH = Math.min(FLOOR_MAX_HEIGHT, floor?.canvasHeight ?? 440);
 
@@ -251,8 +271,8 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
     }
 
     for (const t of tables) {
-      const activeX = dragPreview?.tableId === t.id ? dragPreview.x : t.x;
-      const activeY = dragPreview?.tableId === t.id ? dragPreview.y : t.y;
+      const activeX = pendingMove?.tableId === t.id ? pendingMove.x : t.x;
+      const activeY = pendingMove?.tableId === t.id ? pendingMove.y : t.y;
       contentRight = Math.max(contentRight, Math.ceil(activeX + t.width / 2 + 56));
       contentBottom = Math.max(contentBottom, Math.ceil(activeY + t.height / 2 + 58));
     }
@@ -261,11 +281,13 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
     const minH = tables.length > 0 ? Math.max(330, Math.min(floorBaseH, 380)) : floorBaseH;
     const adminPad = isLayoutAdminMode ? 88 : 0;
 
-    return {
+    const computed = {
       canvasWidth: Math.min(FLOOR_MAX_WIDTH, Math.max(minW, contentRight + adminPad)),
       canvasHeight: Math.min(FLOOR_MAX_HEIGHT, Math.max(minH, contentBottom + adminPad)),
     };
-  }, [floor, tables, dragPreview, isLayoutAdminMode]);
+    dragCanvasLockRef.current = computed;
+    return computed;
+  }, [floor, tables, dragPreview, pendingMove, isLayoutAdminMode]);
 
   const hasMeasuredStage = stageSize.width > 0 && stageSize.height > 0;
   const stagePad = stageSize.width < 640 ? 16 : 24;
@@ -377,6 +399,13 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
       session.hasMoved &&
       (session.latestX !== session.originX || session.latestY !== session.originY)
     ) {
+      if (!session.collidesWith) {
+        setPendingMove({
+          tableId: session.tableId,
+          x: session.latestX,
+          y: session.latestY,
+        });
+      }
       // Pass even if colliding OR let store/API report the exact collision error while snapping back cleanly
       onMoveTable?.({
         tableId: session.tableId,
@@ -502,9 +531,12 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
               const isDraftPreview = table.id === '__draft_create__';
               const isDimmed = !isDraftPreview && matchingTableIds ? !matchingTableIds.has(table.id) : false;
               const isDraggingThis = dragPreview?.tableId === table.id;
+              const isPendingThis = !isDraggingThis && pendingMove?.tableId === table.id;
               const effectiveTable = isDraggingThis
                 ? {...table, x: dragPreview.x, y: dragPreview.y}
-                : table;
+                : isPendingThis
+                  ? {...table, x: pendingMove.x, y: pendingMove.y}
+                  : table;
               return (
                 <RestaurantTable
                   key={table.id}

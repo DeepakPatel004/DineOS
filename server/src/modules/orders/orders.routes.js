@@ -124,6 +124,7 @@ export function createOrdersRouter({ env, dbPool }) {
     controller.updateOrder
   );
   router.get('/:orderId/history', validate({ params: orderIdParamsSchema }), controller.getOrderHistory);
+  router.delete('/:orderId', validate({ params: orderIdParamsSchema }), controller.cancelEmptyOrder);
 
   router.post(
     '/:orderId/items',

@@ -8,13 +8,47 @@ export const FLOOR_CANVAS = {
   CHAIR_BUFFER: 20,
 };
 
-const SHAPE_DEFAULT_SIZE = {
-  round: { width: 100, height: 100 },
-  square: { width: 108, height: 98 },
-  rectangle: { width: 168, height: 94 },
-  booth: { width: 124, height: 92 },
-  'bar-top': { width: 108, height: 74 },
+const TABLE_SHAPE_RULES = {
+  round: { min: 2, max: 6, step: 1, label: 'Round Bistro' },
+  square: { min: 2, max: 4, step: 2, label: 'Square' },
+  rectangle: { min: 4, max: 10, step: 2, label: 'Dining Table' },
+  booth: { min: 2, max: 6, step: 2, label: 'Booth' },
+  'bar-top': { min: 2, max: 6, step: 1, label: 'High Top' },
 };
+
+function getShapeDefaultSize(shape, capacity = 4) {
+  switch (shape) {
+    case 'round':
+      return { width: 100, height: 100 };
+    case 'square':
+      return { width: 108, height: 98 };
+    case 'rectangle':
+      return { width: capacity >= 10 ? 204 : capacity >= 8 ? 184 : 168, height: 94 };
+    case 'booth':
+      return { width: capacity >= 6 ? 156 : 124, height: 92 };
+    case 'bar-top':
+      return { width: capacity >= 5 ? 156 : capacity >= 4 ? 132 : 108, height: 74 };
+    default:
+      return { width: 108, height: 98 };
+  }
+}
+
+function assertValidShapeCapacity(shape, capacity) {
+  const rule = TABLE_SHAPE_RULES[shape];
+  if (!rule) return;
+  if (capacity < rule.min || capacity > rule.max) {
+    throw badRequest(
+      'INVALID_TABLE_CAPACITY',
+      `${rule.label} supports ${rule.min}–${rule.max} seats.`
+    );
+  }
+  if ((capacity - rule.min) % rule.step !== 0) {
+    throw badRequest(
+      'INVALID_TABLE_CAPACITY',
+      `${rule.label} seating must be in multiples of ${rule.step} (e.g. even pairs).`
+    );
+  }
+}
 
 function tablesOverlap(a, b, buffer = FLOOR_CANVAS.CHAIR_BUFFER) {
   return (
@@ -193,7 +227,8 @@ export function createTablesService({ tablesRepo, dbPool }) {
 
     async createTable({ actor, outletId, input }) {
       return withTransaction(dbPool, async (client) => {
-        const shapeSize = SHAPE_DEFAULT_SIZE[input.shape] || { width: 108, height: 98 };
+        assertValidShapeCapacity(input.shape, input.seatingCapacity);
+        const shapeSize = getShapeDefaultSize(input.shape, input.seatingCapacity);
         const width = input.width ?? shapeSize.width;
         const height = input.height ?? shapeSize.height;
 
@@ -305,11 +340,16 @@ export function createTablesService({ tablesRepo, dbPool }) {
         }
 
         const nextShape = input.shape ?? existing.shape;
-        const shapeDefaults = SHAPE_DEFAULT_SIZE[nextShape];
+        const nextCapacity = input.seatingCapacity ?? existing.seating_capacity;
+        if (input.shape !== undefined || input.seatingCapacity !== undefined) {
+          assertValidShapeCapacity(nextShape, nextCapacity);
+        }
+        const shapeOrCapChanged = input.shape !== undefined || input.seatingCapacity !== undefined;
+        const shapeDefaults = getShapeDefaultSize(nextShape, nextCapacity);
         const nextWidth =
-          input.width ?? (input.shape && shapeDefaults ? shapeDefaults.width : existing.width);
+          input.width ?? (shapeOrCapChanged ? shapeDefaults.width : existing.width);
         const nextHeight =
-          input.height ?? (input.shape && shapeDefaults ? shapeDefaults.height : existing.height);
+          input.height ?? (shapeOrCapChanged ? shapeDefaults.height : existing.height);
         const nextFloorName = input.floorName ?? existing.floor_name;
         const nextPosX = input.posX ?? existing.pos_x;
         const nextPosY = input.posY ?? existing.pos_y;
@@ -321,6 +361,7 @@ export function createTablesService({ tablesRepo, dbPool }) {
           input.width !== undefined ||
           input.height !== undefined ||
           input.shape !== undefined ||
+          input.seatingCapacity !== undefined ||
           input.floorName !== undefined ||
           input.isActive === true;
 
@@ -346,12 +387,8 @@ export function createTablesService({ tablesRepo, dbPool }) {
 
         const updatePayload = {
           ...input,
-          ...(input.shape && input.width === undefined && shapeDefaults
-            ? { width: shapeDefaults.width }
-            : {}),
-          ...(input.shape && input.height === undefined && shapeDefaults
-            ? { height: shapeDefaults.height }
-            : {}),
+          ...(shapeOrCapChanged && input.width === undefined ? { width: shapeDefaults.width } : {}),
+          ...(shapeOrCapChanged && input.height === undefined ? { height: shapeDefaults.height } : {}),
         };
 
         if (input.tableNumber && input.tableNumber.trim().toLowerCase() !== existing.table_number.toLowerCase()) {

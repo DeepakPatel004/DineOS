@@ -265,4 +265,56 @@ describe.skipIf(!hasTestDb)('Phase 4 — POS Ordering, Incremental KOT & Idempot
     const rec = await pool.query('SELECT * FROM v_order_line_reconciliation');
     expect(rec.rows).toHaveLength(0);
   });
+
+  it('deletes/cancels an open takeaway order only once all submitted items are cancelled', async () => {
+    const createRes = await request(app)
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({ outletId: chdOutletId, orderType: 'TAKEAWAY', customerName: 'Walk-in Guest' });
+    expect(createRes.status).toBe(201);
+    const takeawayId = createRes.body.data.id;
+
+    const addRes = await request(app)
+      .post(`/api/orders/${takeawayId}/items`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({ menuItemId: margheritaId, quantity: 1 });
+    expect(addRes.status).toBe(201);
+    const lineId = addRes.body.data.lines[0].id;
+
+    const sendRes = await request(app)
+      .post(`/api/orders/${takeawayId}/send-to-kitchen`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .set('Idempotency-Key', 'takeaway-cancel-kot-1')
+      .send({});
+    expect(sendRes.status).toBe(201);
+
+    // Cannot delete while active items remain
+    const blockedDelete = await request(app)
+      .delete(`/api/orders/${takeawayId}`)
+      .set('Authorization', `Bearer ${chdStaffToken}`);
+    expect(blockedDelete.status).toBe(409);
+    expect(blockedDelete.body.error.code).toBe('ORDER_HAS_ACTIVE_ITEMS');
+
+    // Cancel all submitted food items
+    const cancelLineRes = await request(app)
+      .post(`/api/orders/${takeawayId}/items/${lineId}/cancel`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({ quantity: 1, reason: 'Guest cancelled takeaway' });
+    expect(cancelLineRes.status).toBe(200);
+
+    // Deleting the empty takeaway order now succeeds
+    const deleteRes = await request(app)
+      .delete(`/api/orders/${takeawayId}`)
+      .set('Authorization', `Bearer ${chdStaffToken}`);
+    expect(deleteRes.status).toBe(200);
+    expect(deleteRes.body.data.status).toBe('CANCELLED');
+    expect(deleteRes.body.data.orderType).toBe('TAKEAWAY');
+
+    // Deleting an already-cancelled order is blocked
+    const replayDelete = await request(app)
+      .delete(`/api/orders/${takeawayId}`)
+      .set('Authorization', `Bearer ${chdStaffToken}`);
+    expect(replayDelete.status).toBe(409);
+    expect(replayDelete.body.error.code).toBe('ORDER_CLOSED');
+  });
 });

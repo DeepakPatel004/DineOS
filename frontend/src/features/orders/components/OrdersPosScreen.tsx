@@ -495,6 +495,33 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     }
   };
 
+  const handleCancelEmptyOrder = async () => {
+    if (!activeOrder || isBusy) return;
+    setIsBusy(true);
+    try {
+      const cancelled = await liveApi.cancelEmptyOrder(activeOrder.id);
+      setIsBillingModalOpen(false);
+      setSelectedOrderId(null);
+      await refreshOrderQueries();
+      onNotify({
+        title: `${cancelled.orderNumber} removed`,
+        description:
+          activeOrder.orderType === 'TAKEAWAY'
+            ? 'Empty takeaway order deleted.'
+            : `Empty order cancelled and Table ${activeOrder.tableNumber ?? ''} released.`,
+        tone: 'info',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Cannot delete order',
+        description: err instanceof Error ? err.message : 'Remove or cancel all items first.',
+        tone: 'error',
+      });
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const handleQuickTakeaway = async () => {
     try {
       const created = await liveApi.createTakeawayOrder({
@@ -1007,6 +1034,22 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                   Bill & Pay
                   {billCalc.paidTotal > 0 && ` (${formatINR(billCalc.outstandingBalance)})`}
                 </button>
+
+                {!activeOrder.billFrozen &&
+                  billCalc.paidTotal === 0 &&
+                  !activeOrder.lines.some((l) => l.quantity - l.cancelledQuantity > 0) && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={handleCancelEmptyOrder}
+                      className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[#F5C3B3] bg-[#FFF4F0] px-4 text-xs font-semibold text-[#B84220] transition-colors hover:bg-[#FEE2E2] disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {activeOrder.orderType === 'TAKEAWAY'
+                        ? 'Delete Takeaway Order'
+                        : 'Cancel Empty Order & Free Table'}
+                    </button>
+                  )}
               </div>
             </div>
           </>

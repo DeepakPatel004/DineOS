@@ -925,6 +925,10 @@ export const liveApi = {
     return mapApiOrder(raw);
   },
 
+  async cancelEmptyOrder(orderId: string): Promise<{id: string; orderNumber: string; status: string}> {
+    return apiClient.delete(`/api/orders/${orderId}`);
+  },
+
   async generateBill(orderId: string): Promise<any> {
     const res = await apiClient.post<{bill: any}>(`/api/orders/${orderId}/bill`, {});
     return res.bill;

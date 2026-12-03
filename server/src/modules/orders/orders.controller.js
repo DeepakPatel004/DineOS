@@ -137,5 +137,17 @@ export function createOrdersController(ordersService) {
         return next(err);
       }
     },
+
+    async cancelEmptyOrder(req, res, next) {
+      try {
+        const result = await ordersService.cancelEmptyOrder({
+          actor: req.user,
+          orderId: req.params.orderId,
+        });
+        return sendSuccess(res, result);
+      } catch (err) {
+        return next(err);
+      }
+    },
   };
 }

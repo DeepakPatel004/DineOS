@@ -628,5 +628,32 @@ export function createOrdersRepo(dbPool) {
         [orderId]
       );
     },
+
+    async hasOrderPayments(client, orderId) {
+      const { rows } = await client.query(
+        'SELECT EXISTS (SELECT 1 FROM payment WHERE order_id = $1) AS has_payments',
+        [orderId]
+      );
+      return Boolean(rows[0]?.has_payments);
+    },
+
+    async cancelEmptyOrderStatus(client, orderId) {
+      await client.query(
+        `UPDATE kot SET status = 'CANCELLED' WHERE order_id = $1 AND status <> 'CANCELLED'`,
+        [orderId]
+      );
+      await client.query(
+        `UPDATE orders SET status = 'CANCELLED', updated_at = NOW() WHERE id = $1`,
+        [orderId]
+      );
+    },
+
+    async writeAuditLog(client, { brandId, outletId = null, actorUserId, action, entityType, entityId = null, metadata = {} }) {
+      await client.query(
+        `INSERT INTO audit_log (brand_id, outlet_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [brandId, outletId, actorUserId, action, entityType, entityId, JSON.stringify(metadata)]
+      );
+    },
   };
 }

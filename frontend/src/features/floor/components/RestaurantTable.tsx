@@ -96,8 +96,9 @@ function computeSeats(table: FloorTable): SeatGeometry[] {
     ];
   }
 
-  // Rectangular 6-top or 8-top dining table
-  const perSide = capacity >= 8 ? 3 : Math.max(2, Math.floor(capacity / 2));
+  // Rectangular 4-top, 6-top, 8-top, or 10-top dining table
+  const perSide =
+    capacity >= 10 ? 4 : capacity >= 8 ? 3 : Math.max(2, Math.floor(capacity / 2));
   const seats: SeatGeometry[] = [];
   const marginX = 28;
   const usableW = Math.max(40, width - marginX * 2);

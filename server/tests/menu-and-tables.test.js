@@ -327,4 +327,62 @@ describe.skipIf(!hasTestDb)('Phase 3 — Menu, Dish Image Abstraction, Availabil
     expect(recreateT05.body.data.id).toBe(t05.id);
     expect(recreateT05.body.data.floorName).toBe('Patio');
   });
+
+  it('enforces per-shape capacity multiples/bounds and preserves standalone position updates', async () => {
+    const oddSquare = await request(app)
+      .post(`/api/outlets/${chdOutletId}/tables`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        tableNumber: 'T18',
+        floorName: 'Patio',
+        shape: 'square',
+        seatingCapacity: 3,
+      });
+    expect(oddSquare.status).toBe(400);
+    expect(oddSquare.body.error.code).toBe('INVALID_TABLE_CAPACITY');
+
+    const overMaxSquare = await request(app)
+      .post(`/api/outlets/${chdOutletId}/tables`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        tableNumber: 'T18',
+        floorName: 'Patio',
+        shape: 'square',
+        seatingCapacity: 6,
+      });
+    expect(overMaxSquare.status).toBe(400);
+    expect(overMaxSquare.body.error.code).toBe('INVALID_TABLE_CAPACITY');
+
+    const rect10 = await request(app)
+      .post(`/api/outlets/${chdOutletId}/tables`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        tableNumber: 'T19',
+        floorName: 'Patio',
+        shape: 'rectangle',
+        seatingCapacity: 10,
+        posX: 600,
+        posY: 420,
+      });
+    expect(rect10.status).toBe(201);
+    expect(rect10.body.data.seatingCapacity).toBe(10);
+    expect(rect10.body.data.width).toBe(204);
+    expect(rect10.body.data.height).toBe(94);
+
+    const t19Id = rect10.body.data.id;
+    const moved = await request(app)
+      .patch(`/api/tables/${t19Id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ posX: 648, posY: 444 });
+    expect(moved.status).toBe(200);
+    expect(moved.body.data.x).toBe(648);
+    expect(moved.body.data.y).toBe(444);
+
+    const invalidRound = await request(app)
+      .patch(`/api/tables/${t19Id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ shape: 'round', seatingCapacity: 8 });
+    expect(invalidRound.status).toBe(400);
+    expect(invalidRound.body.error.code).toBe('INVALID_TABLE_CAPACITY');
+  });
 });

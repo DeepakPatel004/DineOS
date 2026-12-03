@@ -769,5 +769,50 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
         })),
       };
     },
+
+    async cancelEmptyOrder({ actor, orderId }) {
+      return withTransaction(dbPool, async (client) => {
+        const order = await lockAccessibleOrder(client, orderId, actor);
+        if (order.status === 'CLOSED' || order.status === 'CANCELLED') {
+          throw conflict('ORDER_CLOSED', `Order is already ${order.status.toLowerCase()}.`);
+        }
+
+        const hasPayments = order.bill_frozen || (await ordersRepo.hasOrderPayments(client, orderId));
+        if (hasPayments) {
+          throw conflict('BILL_FROZEN', 'Cannot delete an order after payment has started.');
+        }
+
+        const lines = await ordersRepo.lockOrderLines(client, orderId);
+        const activeItemsRemaining = lines.some((l) => l.quantity - l.cancelled_quantity > 0);
+        if (activeItemsRemaining) {
+          throw conflict(
+            'ORDER_HAS_ACTIVE_ITEMS',
+            'Remove all draft items or cancel submitted food before deleting this order.'
+          );
+        }
+
+        await ordersRepo.deleteUnfrozenBill(client, orderId);
+        await ordersRepo.cancelEmptyOrderStatus(client, orderId);
+        await ordersRepo.writeAuditLog(client, {
+          brandId: order.brand_id,
+          outletId: order.outlet_id,
+          actorUserId: actor.id,
+          action: 'ORDER_CANCELLED',
+          entityType: 'orders',
+          entityId: orderId,
+          metadata: {
+            orderNumber: order.order_number,
+            orderType: order.order_type,
+          },
+        });
+
+        return {
+          id: orderId,
+          orderNumber: order.order_number,
+          orderType: order.order_type,
+          status: 'CANCELLED',
+        };
+      });
+    },
   };
 }

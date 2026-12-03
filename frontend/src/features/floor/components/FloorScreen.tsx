@@ -578,6 +578,7 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
                 floorId={activeFloor.id}
                 floorName={activeFloor.name}
                 onDraftChange={setDraftTablePreview}
+                onMoveTable={onMoveTable}
                 onClose={() => {
                   setDraftTablePreview(null);
                   onSelectTable(null);

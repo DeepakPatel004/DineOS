@@ -519,6 +519,14 @@ function DineOSWorkspace() {
 
   const handleMoveTablePosition = async (payload: {tableId: string; x: number; y: number}) => {
     if (!effectiveOutletId || !permissions.canManageTables) return;
+    // Optimistically update table coordinates in React Query cache for zero snap-back flicker
+    qc.setQueriesData<FloorTable[]>(
+      {queryKey: ['tables', effectiveOutletId]},
+      (old) =>
+        Array.isArray(old)
+          ? old.map((t) => (t.id === payload.tableId ? {...t, x: payload.x, y: payload.y} : t))
+          : old,
+    );
     try {
       await liveApi.updateTable(payload.tableId, {
         posX: payload.x,
