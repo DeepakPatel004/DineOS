@@ -65,7 +65,7 @@ describe.skipIf(!hasTestDb)('Phase 1 — PostgreSQL schema, migrations, seed & D
     expect(counts.rows[0]).toEqual({
       brands: 1,
       outlets: 2,
-      users: 5,
+      users: 6,
       tables: 16,
       categories: 5,
       items: 24,

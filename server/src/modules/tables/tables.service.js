@@ -219,25 +219,52 @@ export function createTablesService({ tablesRepo, dbPool }) {
           });
         }
 
+        const cleanNumber = input.tableNumber.trim();
+        const existingSameNumber = await tablesRepo.findTableByOutletAndNumber(
+          client,
+          outletId,
+          cleanNumber
+        );
+        if (existingSameNumber && existingSameNumber.is_active) {
+          throw conflict(
+            'TABLE_NUMBER_EXISTS',
+            `Table ${existingSameNumber.table_number} already exists on "${existingSameNumber.floor_name}" in this outlet.`
+          );
+        }
+
         let inserted;
         try {
-          inserted = await tablesRepo.insertTable(client, {
-            outletId,
-            tableNumber: input.tableNumber,
-            floorName: input.floorName,
-            seatingCapacity: input.seatingCapacity,
-            shape: input.shape,
-            posX,
-            posY,
-            width,
-            height,
-            isActive: input.isActive,
-          });
+          if (existingSameNumber && !existingSameNumber.is_active) {
+            inserted = await tablesRepo.updateTable(client, existingSameNumber.id, {
+              tableNumber: cleanNumber,
+              floorName: input.floorName,
+              seatingCapacity: input.seatingCapacity,
+              shape: input.shape,
+              posX,
+              posY,
+              width,
+              height,
+              isActive: input.isActive !== false,
+            });
+          } else {
+            inserted = await tablesRepo.insertTable(client, {
+              outletId,
+              tableNumber: cleanNumber,
+              floorName: input.floorName,
+              seatingCapacity: input.seatingCapacity,
+              shape: input.shape,
+              posX,
+              posY,
+              width,
+              height,
+              isActive: input.isActive,
+            });
+          }
         } catch (err) {
           if (err.code === '23505') {
             throw conflict(
               'TABLE_NUMBER_EXISTS',
-              `Table ${input.tableNumber} already exists in this outlet.`
+              `Table ${cleanNumber} already exists in this outlet.`
             );
           }
           throw err;
@@ -326,6 +353,25 @@ export function createTablesService({ tablesRepo, dbPool }) {
             ? { height: shapeDefaults.height }
             : {}),
         };
+
+        if (input.tableNumber && input.tableNumber.trim().toLowerCase() !== existing.table_number.toLowerCase()) {
+          const cleanTarget = input.tableNumber.trim();
+          const conflictRow = await tablesRepo.findTableByOutletAndNumber(
+            client,
+            existing.outlet_id,
+            cleanTarget
+          );
+          if (conflictRow && conflictRow.id !== tableId) {
+            if (conflictRow.is_active) {
+              throw conflict(
+                'TABLE_NUMBER_EXISTS',
+                `Table ${conflictRow.table_number} already exists on "${conflictRow.floor_name}" in this outlet.`
+              );
+            }
+            const archivedLabel = `${conflictRow.table_number}_OLD_${conflictRow.id.slice(0, 6)}`;
+            await tablesRepo.updateTable(client, conflictRow.id, { tableNumber: archivedLabel });
+          }
+        }
 
         let updated;
         try {

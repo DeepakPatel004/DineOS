@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Bell,
   Building2,
   ChevronDown,
@@ -28,10 +29,12 @@ interface TopbarProps {
   onNotificationSelect: (notification: FloorNotification) => void;
   onLockTerminal: () => void;
   onOpenChangePin: () => void;
+  onOpenRoleSwitcher?: () => void;
   onLogout: () => void;
 }
 
 const ROLE_SHORT_LABEL: Record<UserRole, string> = {
+  SUPER_ADMIN: 'Super Admin',
   BRAND_ADMIN: 'Admin',
   OUTLET_STAFF: 'Outlet POS',
   KITCHEN_STAFF: 'Kitchen',
@@ -44,6 +47,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   onNotificationSelect,
   onLockTerminal,
   onOpenChangePin,
+  onOpenRoleSwitcher,
   onLogout,
 }) => {
   const [openMenu, setOpenMenu] = useState<'notifications' | 'profile' | null>(null);
@@ -51,21 +55,21 @@ export const Topbar: React.FC<TopbarProps> = ({
 
   const permissions = ROLE_PERMISSIONS[staff.role];
   const visibleNotifications =
-    staff.role === 'BRAND_ADMIN'
+    staff.role === 'BRAND_ADMIN' || staff.role === 'SUPER_ADMIN'
       ? notifications.filter((n) => n.category === 'inventory')
       : staff.role === 'KITCHEN_STAFF'
         ? notifications.filter((n) => n.category === 'kitchen')
         : notifications.filter((n) => n.category !== 'inventory');
 
   const notificationHeading =
-    staff.role === 'BRAND_ADMIN'
+    staff.role === 'BRAND_ADMIN' || staff.role === 'SUPER_ADMIN'
       ? 'Stock Alerts'
       : staff.role === 'KITCHEN_STAFF'
         ? 'Kitchen Alerts'
         : 'Shift Alerts';
 
   const notificationEmptyText =
-    staff.role === 'BRAND_ADMIN'
+    staff.role === 'BRAND_ADMIN' || staff.role === 'SUPER_ADMIN'
       ? 'All stocks healthy'
       : staff.role === 'KITCHEN_STAFF'
         ? 'No new tickets'
@@ -133,6 +137,19 @@ export const Topbar: React.FC<TopbarProps> = ({
             </div>
             <span className="hidden h-4 w-px bg-[#E5E7EB] md:block" aria-hidden="true" />
           </>
+        )}
+
+        {/* Super Admin Testing Switcher Trigger */}
+        {onOpenRoleSwitcher && (
+          <button
+            type="button"
+            onClick={onOpenRoleSwitcher}
+            title="Switch testing account (Super Admin)"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#F5C3B3] bg-[#FFF4F0] px-2.5 text-xs font-semibold text-[#E85D35] transition-colors hover:bg-[#E85D35] hover:text-white whitespace-nowrap"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Switch Role</span>
+          </button>
         )}
 
         {/* PWA Install Trigger */}

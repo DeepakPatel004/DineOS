@@ -5,6 +5,7 @@ import {
   Check,
   Edit3,
   ImagePlus,
+  Link2,
   Percent,
   Plus,
   Power,
@@ -53,9 +54,11 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     activeOutletId || outlets[0]?.id || '',
   );
   const [search, setSearch] = useState('');
+  const [showDisabled, setShowDisabled] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
 
   // Per-category discount draft editor (open when Admin turns Discount On or clicks Edit)
   const [catDiscountDrafts, setCatDiscountDrafts] = useState<
@@ -73,6 +76,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   const [dishDiscountScope, setDishDiscountScope] = useState<DiscountScope>('ALL');
   const [dishVeg, setDishVeg] = useState(true);
   const [dishImageUrl, setDishImageUrl] = useState('');
+  const [imageInputMode, setImageInputMode] = useState<'upload' | 'link'>('upload');
   const [imageError, setImageError] = useState<string | null>(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -103,14 +107,20 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
 
   const allMenuItems = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data]);
 
+  const disabledCount = useMemo(
+    () => allMenuItems.filter((item) => !item.isActive).length,
+    [allMenuItems],
+  );
+
   const items = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allMenuItems.filter((item) => {
+      if (!showDisabled && !item.isActive) return false;
       if (selectedCategoryId !== 'ALL' && item.categoryId !== selectedCategoryId) return false;
       if (q && !item.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [allMenuItems, selectedCategoryId, search]);
+  }, [allMenuItems, selectedCategoryId, search, showDisabled]);
 
   const formatScopeLabel = (scope: DiscountScope): string => {
     if (scope === 'ALL') return 'All Restaurants';
@@ -328,6 +338,9 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     setDishDiscountScope(item.discountScope ?? 'ALL');
     setDishVeg(item.isVeg);
     setDishImageUrl(item.imageUrl ?? '');
+    setImageInputMode(
+      item.imageUrl && !item.imageUrl.includes('res.cloudinary.com') ? 'link' : 'upload',
+    );
     setImageError(null);
   };
 
@@ -343,8 +356,36 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     setDishDiscountScope('ALL');
     setDishVeg(true);
     setDishImageUrl('');
+    setImageInputMode('upload');
     setImageError(null);
     setIsAddModalOpen(true);
+  };
+
+  const handleDeleteDish = async (item: MenuItem) => {
+    setDeletingItemId(item.id);
+    try {
+      const res = await liveApi.deleteMenuItem(item.id, true);
+      await itemsQuery.refetch();
+      if (editingItem?.id === item.id) {
+        setEditingItem(null);
+      }
+      onMutated();
+      onNotify({
+        title: res.deleted ? `${item.name} removed` : `${item.name} archived`,
+        description: res.deleted
+          ? 'Dish permanently removed from menu.'
+          : 'Dish has past orders, so it was disabled and hidden from active menus.',
+        tone: 'info',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Could not remove dish',
+        description: err instanceof Error ? err.message : 'Unable to remove dish.',
+        tone: 'error',
+      });
+    } finally {
+      setDeletingItemId(null);
+    }
   };
 
   const handleImageFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -526,7 +567,20 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {disabledCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowDisabled((prev) => !prev)}
+              className={`h-10 rounded-lg border px-3 text-xs font-medium transition-colors whitespace-nowrap ${
+                showDisabled
+                  ? 'border-[#202124] bg-[#202124] text-white'
+                  : 'border-[#E5E7EB] bg-white text-[#737780] hover:text-[#202124]'
+              }`}
+            >
+              {showDisabled ? `Showing Disabled (${disabledCount})` : `Disabled (${disabledCount})`}
+            </button>
+          )}
           <div className="relative w-44 sm:w-52">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]" />
             <input
@@ -829,7 +883,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                     {o.name}
                   </th>
                 ))}
-                <th className="py-3 pl-3 pr-5 text-right">Edit</th>
+                <th className="py-3 pl-3 pr-5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#ECEEF2] text-sm">
@@ -944,14 +998,27 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                     })}
 
                     <td className="py-3 pl-3 pr-5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(item)}
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#737780] transition-all hover:bg-[#F5F6F8] hover:text-[#202124] active:scale-[0.95]"
-                        aria-label={`Edit ${item.name}`}
-                      >
-                        <Edit3 className="h-4 w-4" />
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(item)}
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#737780] transition-all hover:bg-[#F5F6F8] hover:text-[#202124] active:scale-[0.95]"
+                          aria-label={`Edit ${item.name}`}
+                          title="Edit dish"
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingItemId === item.id}
+                          onClick={() => handleDeleteDish(item)}
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#737780] transition-all hover:border-[#F5C3B3] hover:bg-[#FFF4F0] hover:text-[#B84220] active:scale-[0.95] disabled:opacity-50"
+                          aria-label={`Remove ${item.name}`}
+                          title="Remove dish"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -989,14 +1056,43 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
             </div>
 
             <div className="mt-4 space-y-3.5">
-              {/* Shared Dish Photo */}
+              {/* Shared Dish Photo (Upload Photo or Paste Image Link) */}
               <div className="rounded-xl border border-[#E5E7EB] bg-[#F5F6F8]/60 p-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#202124]">
                     <ImagePlus className="h-3.5 w-3.5 text-[#E85D35]" />
                     Dish Photo
                   </span>
-                  <span className="text-[11px] text-[#737780]">Shared across all outlets</span>
+                  <div
+                    role="group"
+                    aria-label="Dish photo source"
+                    className="inline-flex rounded-lg border border-[#E5E7EB] bg-white p-0.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setImageInputMode('upload')}
+                      className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold transition-colors ${
+                        imageInputMode === 'upload'
+                          ? 'bg-[#202124] text-white'
+                          : 'text-[#737780] hover:text-[#202124]'
+                      }`}
+                    >
+                      <Upload className="h-3 w-3" />
+                      Upload Photo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setImageInputMode('link')}
+                      className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold transition-colors ${
+                        imageInputMode === 'link'
+                          ? 'bg-[#202124] text-white'
+                          : 'text-[#737780] hover:text-[#202124]'
+                      }`}
+                    >
+                      <Link2 className="h-3 w-3" />
+                      Image Link
+                    </button>
+                  </div>
                 </div>
 
                 <div className="mt-2.5 flex items-start gap-3">
@@ -1006,49 +1102,85 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                     className="h-20 w-28 shrink-0 rounded-lg border border-[#E5E7EB] bg-white"
                   />
                   <div className="min-w-0 flex-1 space-y-2">
-                    <div className="flex flex-wrap gap-1.5">
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp,image/gif"
-                        onChange={handleImageFileSelect}
-                        className="hidden"
-                      />
-                      <button
-                        type="button"
-                        disabled={isUploadingImage}
-                        onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8] disabled:opacity-60"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                        {isUploadingImage ? 'Uploading...' : 'Upload Image'}
-                      </button>
-                      {dishImageUrl && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDishImageUrl('');
-                            setImageError(null);
-                            if (fileInputRef.current) fileInputRef.current.value = '';
-                          }}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#737780] hover:border-[#F5C3B3] hover:text-[#E85D35]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          Remove
-                        </button>
-                      )}
-                    </div>
-
                     <input
-                      type="text"
-                      value={dishImageUrl}
-                      onChange={(e) => {
-                        setDishImageUrl(e.target.value);
-                        setImageError(null);
-                      }}
-                      placeholder="Or paste image URL (https://...)"
-                      className="h-8 w-full rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:outline-none"
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      onChange={handleImageFileSelect}
+                      className="hidden"
                     />
+                    {imageInputMode === 'upload' ? (
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isUploadingImage}
+                            onClick={() => fileInputRef.current?.click()}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8] disabled:opacity-60"
+                          >
+                            <Upload className="h-3.5 w-3.5" />
+                            {isUploadingImage ? 'Uploading...' : 'Choose Photo'}
+                          </button>
+                          {dishImageUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDishImageUrl('');
+                                setImageError(null);
+                                if (fileInputRef.current) fileInputRef.current.value = '';
+                              }}
+                              className="inline-flex h-9 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#737780] hover:border-[#F5C3B3] hover:text-[#E85D35]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Clear Photo
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[#737780]">
+                          Upload JPG, PNG, WebP or GIF (max 2 MB), or switch to{' '}
+                          <button
+                            type="button"
+                            onClick={() => setImageInputMode('link')}
+                            className="font-semibold text-[#E85D35] hover:underline"
+                          >
+                            Image Link
+                          </button>{' '}
+                          to paste a URL.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <label htmlFor="dish-image-link" className="block text-[11px] font-medium text-[#737780]">
+                          Paste Image URL (https://...)
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            id="dish-image-link"
+                            type="url"
+                            value={dishImageUrl}
+                            onChange={(e) => {
+                              setDishImageUrl(e.target.value);
+                              setImageError(null);
+                            }}
+                            placeholder="https://images.unsplash.com/..."
+                            className="h-9 min-w-0 flex-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:outline-none"
+                          />
+                          {dishImageUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDishImageUrl('');
+                                setImageError(null);
+                              }}
+                              title="Clear image link"
+                              className="inline-flex h-9 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#737780] hover:border-[#F5C3B3] hover:text-[#E85D35]"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
                 {imageError && (
@@ -1271,23 +1403,38 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
               )}
             </div>
 
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingItem(null);
-                  setIsAddModalOpen(false);
-                }}
-                className="min-h-[42px] rounded-lg border border-[#D1D5DB] px-4 text-xs font-medium text-[#202124]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="min-h-[42px] rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28]"
-              >
-                {editingItem ? 'Save Changes' : 'Create Dish'}
-              </button>
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                {editingItem && (
+                  <button
+                    type="button"
+                    disabled={deletingItemId === editingItem.id}
+                    onClick={() => handleDeleteDish(editingItem)}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-[#F5C3B3] bg-[#FFF4F0] px-3.5 text-xs font-semibold text-[#B84220] hover:bg-[#FEE2E2] disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {deletingItemId === editingItem.id ? 'Removing...' : 'Remove Dish'}
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingItem(null);
+                    setIsAddModalOpen(false);
+                  }}
+                  className="min-h-[42px] rounded-lg border border-[#D1D5DB] px-4 text-xs font-medium text-[#202124]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[42px] rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28]"
+                >
+                  {editingItem ? 'Save Changes' : 'Create Dish'}
+                </button>
+              </div>
             </div>
           </form>
         </div>

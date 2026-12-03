@@ -2,6 +2,7 @@ import { withTransaction } from '../../common/db/pool.js';
 import {
   badRequest,
   conflict,
+  forbidden,
   notFound,
   unauthorized,
 } from '../../common/errors/AppError.js';
@@ -247,6 +248,9 @@ export function createBillingService({ billingRepo, dbPool, razorpayClient }) {
         }
 
         if (input.discountType !== undefined) {
+          if (actor.role !== 'BRAND_ADMIN' && actor.role !== 'SUPER_ADMIN') {
+            throw forbidden('Only Brand Admin can apply or modify order discounts.');
+          }
           const existingBill = await billingRepo.lockBillByOrderId(client, orderId);
           if (existingBill && existingBill.is_frozen) {
             throw conflict('BILL_FROZEN', 'Frozen bill cannot be regenerated once payment has started.');

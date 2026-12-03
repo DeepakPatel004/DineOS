@@ -96,11 +96,13 @@ export function createOrderBillingRouter({ env, dbPool, razorpayClient } = {}) {
 
   router.patch(
     '/:orderId/discount',
+    requireRole('BRAND_ADMIN'),
     validate({ params: orderIdParamsSchema, body: discountBodySchema }),
     controller.applyDiscount
   );
   router.post(
     '/:orderId/discount',
+    requireRole('BRAND_ADMIN'),
     validate({ params: orderIdParamsSchema, body: discountBodySchema }),
     controller.applyDiscount
   );

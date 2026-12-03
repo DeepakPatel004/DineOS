@@ -9,6 +9,21 @@ interface DishImageProps {
   disabled?: boolean;
 }
 
+function optimizeImageUrl(src: string): string {
+  const trimmed = src.trim();
+  // Serve responsive WebP/AVIF thumbnails directly from Cloudinary CDN
+  if (trimmed.includes('res.cloudinary.com') && trimmed.includes('/upload/')) {
+    if (!trimmed.includes('/upload/f_auto') && !trimmed.includes('/upload/q_auto')) {
+      return trimmed.replace('/upload/', '/upload/f_auto,q_auto,w_480,c_limit/');
+    }
+    return trimmed;
+  }
+  if (trimmed.includes('images.unsplash.com') && trimmed.includes('w=800')) {
+    return trimmed.replace('w=800&q=80', 'w=480&q=75&auto=format');
+  }
+  return trimmed;
+}
+
 /**
  * Shared master dish image renderer with automatic graceful fallback
  * if a URL is missing or fails to load.
@@ -39,9 +54,10 @@ export const DishImage: React.FC<DishImageProps> = ({
 
   return (
     <img
-      src={src}
+      src={optimizeImageUrl(src)}
       alt={alt}
       loading="lazy"
+      decoding="async"
       onError={() => setFailed(true)}
       className={`object-cover ${disabled ? 'grayscale opacity-75' : ''} ${className}`}
     />

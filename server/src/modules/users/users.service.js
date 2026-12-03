@@ -101,7 +101,7 @@ export function createUsersService({ usersRepo, dbPool, env }) {
 
       return withTransaction(dbPool, async (client) => {
         const existing = await usersRepo.findByIdInBrand(client, userId, actor.brandId);
-        if (!existing) {
+        if (!existing || existing.role === 'SUPER_ADMIN') {
           throw notFound('User not found.');
         }
 
@@ -155,7 +155,7 @@ export function createUsersService({ usersRepo, dbPool, env }) {
       }
       return withTransaction(dbPool, async (client) => {
         const existing = await usersRepo.findByIdInBrand(client, userId, actor.brandId);
-        if (!existing) {
+        if (!existing || existing.role === 'SUPER_ADMIN') {
           throw notFound('User not found.');
         }
 

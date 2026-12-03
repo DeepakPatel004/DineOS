@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import {
   Building2,
   List,
@@ -12,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import {EmptyState, ErrorState, LoadingState} from '@/src/components/ui/StateViews';
+import {liveApi} from '@/src/features/operations/services/live-api';
 import {ApiError} from '@/src/services/api-client';
 import {computeFloorCounts} from '../hooks/useFloorData';
 import type {
@@ -134,6 +136,13 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
     setDraftTablePreview(null);
   }, [selectedFloorId, outlet?.id]);
 
+  const allOutletTablesQuery = useQuery({
+    queryKey: ['tables', outlet?.id ?? '', 'all-outlet'],
+    queryFn: () => liveApi.listAllOutletTables(outlet!.id),
+    enabled: Boolean(isLayoutAdminMode && outlet?.id),
+    staleTime: 10_000,
+  });
+
   // Tick elapsed timers once every 30s without unnecessary re-renders
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -148,6 +157,25 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
   const effectiveTables = useMemo(() => {
     const base = statePreview === 'empty' ? [] : tables;
     if (!isLayoutAdminMode || !draftTablePreview) return base;
+
+    if (draftTablePreview.mode === 'create' && activeFloor && outlet) {
+      const previewTable: FloorTable = {
+        id: '__draft_create__',
+        outletId: outlet.id,
+        floorId: activeFloor.id,
+        tableNumber: draftTablePreview.tableNumber,
+        capacity: draftTablePreview.capacity,
+        shape: draftTablePreview.shape,
+        x: draftTablePreview.x ?? 140,
+        y: draftTablePreview.y ?? 140,
+        width: draftTablePreview.width,
+        height: draftTablePreview.height,
+        derivedStatus: 'AVAILABLE',
+        activeOrder: null,
+      };
+      return [...base, previewTable];
+    }
+
     return base.map((t) =>
       t.id === draftTablePreview.tableId
         ? {
@@ -160,7 +188,7 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
           }
         : t,
     );
-  }, [statePreview, tables, isLayoutAdminMode, draftTablePreview]);
+  }, [statePreview, tables, isLayoutAdminMode, draftTablePreview, activeFloor, outlet]);
   const counts = useMemo(() => computeFloorCounts(effectiveTables), [effectiveTables]);
 
   const filteredTables = useMemo(() => {
@@ -185,8 +213,8 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
   }, [filteredTables, searchQuery, statusFilter, isLayoutAdminMode]);
 
   const selectedTable = useMemo(
-    () => effectiveTables.find((t) => t.id === selectedTableId) ?? null,
-    [effectiveTables, selectedTableId],
+    () => tables.find((t) => t.id === selectedTableId) ?? null,
+    [tables, selectedTableId],
   );
 
   const showLoading = statePreview === 'loading' || isLoading;
@@ -545,6 +573,8 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
                 mode={isAddingTable ? 'create' : 'edit'}
                 table={selectedTable}
                 allFloorTables={tables}
+                allOutletTables={allOutletTablesQuery.data ?? tables}
+                floors={floors}
                 floorId={activeFloor.id}
                 floorName={activeFloor.name}
                 onDraftChange={setDraftTablePreview}
@@ -558,6 +588,7 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
                   onUpdateTableLayout?.(payload);
                 }}
                 onCreateTable={(payload) => {
+                  setDraftTablePreview(null);
                   onAddTable?.(payload);
                   setIsAddingTable(false);
                 }}

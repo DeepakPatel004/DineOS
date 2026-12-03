@@ -29,6 +29,27 @@ export function createAuthController(authService) {
       }
     },
 
+    async listTestAccounts(req, res, next) {
+      try {
+        const result = await authService.listTestAccounts({ user: req.user });
+        return sendSuccess(res, result);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async impersonate(req, res, next) {
+      try {
+        const result = await authService.impersonateUser({
+          user: req.user,
+          targetUserId: req.body.userId,
+        });
+        return sendSuccess(res, result);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
     async verifyPin(req, res, next) {
       try {
         const result = await authService.verifyPin({

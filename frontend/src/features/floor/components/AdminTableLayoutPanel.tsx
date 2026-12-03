@@ -1,14 +1,17 @@
 import React, {useEffect, useState} from 'react';
 import {AlertTriangle, Check, Eye, Minus, Plus, Trash2, Users, X} from 'lucide-react';
-import type {FloorTable, TableShape} from '../types/floor.types';
+import type {FloorTable, FloorZone, TableShape} from '../types/floor.types';
 
 export interface TableDraftPreview {
+  mode: 'edit' | 'create';
   tableId: string;
   tableNumber: string;
   capacity: number;
   shape: TableShape;
   width: number;
   height: number;
+  x?: number;
+  y?: number;
 }
 
 export const SHAPE_DEFAULT_DIMENSIONS: Record<TableShape, {width: number; height: number}> = {
@@ -23,6 +26,8 @@ interface AdminTableLayoutPanelProps {
   mode: 'edit' | 'create';
   table: FloorTable | null;
   allFloorTables?: FloorTable[];
+  allOutletTables?: FloorTable[];
+  floors?: FloorZone[];
   floorId: string;
   floorName: string;
   onDraftChange?: (draft: TableDraftPreview | null) => void;
@@ -56,10 +61,53 @@ const FLOOR_MAX_WIDTH = 1400;
 const FLOOR_MAX_HEIGHT = 900;
 const FLOOR_BORDER_PAD = 28;
 
+function findFreePreviewPosition(
+  existingTables: FloorTable[],
+  {width, height}: {width: number; height: number},
+): {x: number; y: number} {
+  const minX = Math.ceil(width / 2 + FLOOR_BORDER_PAD + 12);
+  const maxX = Math.floor(FLOOR_MAX_WIDTH - width / 2 - FLOOR_BORDER_PAD - 12);
+  const minY = Math.ceil(height / 2 + FLOOR_BORDER_PAD + 12);
+  const maxY = Math.floor(FLOOR_MAX_HEIGHT - height / 2 - FLOOR_BORDER_PAD - 12);
+
+  for (let y = Math.max(minY, 140); y <= maxY; y += 156) {
+    for (let x = Math.max(minX, 140); x <= maxX; x += 180) {
+      const collides = existingTables.some(
+        (other) =>
+          Math.abs(x - other.x) < (width + other.width) / 2 + CHAIR_BUFFER_PX &&
+          Math.abs(y - other.y) < (height + other.height) / 2 + CHAIR_BUFFER_PX,
+      );
+      if (!collides) return {x, y};
+    }
+  }
+  return {x: Math.max(minX, 140), y: Math.max(minY, 140)};
+}
+
+function suggestNextTableNumber(outletTables: FloorTable[]): string {
+  let maxSeq = 0;
+  for (const t of outletTables) {
+    const match = /^T(\d+)$/i.exec(t.tableNumber.trim());
+    if (match) {
+      const n = Number(match[1]);
+      if (n > maxSeq) maxSeq = n;
+    }
+  }
+  const existing = new Set(outletTables.map((t) => t.tableNumber.trim().toUpperCase()));
+  let seq = Math.max(maxSeq + 1, 1);
+  let candidate = `T${String(seq).padStart(2, '0')}`;
+  while (existing.has(candidate)) {
+    seq += 1;
+    candidate = `T${String(seq).padStart(2, '0')}`;
+  }
+  return candidate;
+}
+
 export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
   mode,
   table,
   allFloorTables = [],
+  allOutletTables = [],
+  floors = [],
   floorId,
   floorName,
   onDraftChange,
@@ -72,24 +120,59 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
   const [capacity, setCapacity] = useState<number>(4);
   const [shape, setShape] = useState<TableShape>('square');
 
+  const outletTableScope = allOutletTables.length > 0 ? allOutletTables : allFloorTables;
+  const suggestedNextNumber = suggestNextTableNumber(outletTableScope);
+
   useEffect(() => {
     if (mode === 'edit' && table) {
       setTableNumber(table.tableNumber);
       setCapacity(table.capacity);
       setShape(table.shape);
+      onDraftChange?.(null);
     } else if (mode === 'create') {
-      setTableNumber('');
+      const initialNum = suggestNextTableNumber(outletTableScope);
+      const initialShape: TableShape = 'square';
+      const initialDims = SHAPE_DEFAULT_DIMENSIONS[initialShape];
+      const spot = findFreePreviewPosition(allFloorTables, initialDims);
+      setTableNumber(initialNum);
       setCapacity(4);
-      setShape('square');
+      setShape(initialShape);
+      onDraftChange?.({
+        mode: 'create',
+        tableId: '__draft_create__',
+        tableNumber: initialNum,
+        capacity: 4,
+        shape: initialShape,
+        width: initialDims.width,
+        height: initialDims.height,
+        x: spot.x,
+        y: spot.y,
+      });
     }
-    onDraftChange?.(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, table?.id, table?.tableNumber, table?.capacity, table?.shape]);
+  }, [mode, table?.id, floorId]);
 
   const emitDraft = (nextNum: string, nextCap: number, nextShape: TableShape) => {
-    if (mode !== 'edit' || !table) return;
+    if (mode === 'create') {
+      const dims = SHAPE_DEFAULT_DIMENSIONS[nextShape] ?? SHAPE_DEFAULT_DIMENSIONS.square;
+      const spot = findFreePreviewPosition(allFloorTables, dims);
+      onDraftChange?.({
+        mode: 'create',
+        tableId: '__draft_create__',
+        tableNumber: nextNum.trim() || suggestedNextNumber,
+        capacity: nextCap,
+        shape: nextShape,
+        width: dims.width,
+        height: dims.height,
+        x: spot.x,
+        y: spot.y,
+      });
+      return;
+    }
+    if (!table) return;
     const dims = SHAPE_DEFAULT_DIMENSIONS[nextShape] ?? {width: table.width, height: table.height};
     onDraftChange?.({
+      mode: 'edit',
       tableId: table.id,
       tableNumber: nextNum.trim() || table.tableNumber,
       capacity: nextCap,
@@ -111,9 +194,25 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
       capacity !== table!.capacity ||
       shape !== table!.shape);
 
-  // Live pre-save validation warning (matches backend bounds + overlap rules)
+  // Live pre-save validation warning (matches backend bounds + overlap + outlet uniqueness rules)
   let previewConflict: string | null = null;
-  if (mode === 'edit' && table) {
+  const cleanEnteredNumber = tableNumber.trim().toUpperCase();
+  if (cleanEnteredNumber) {
+    const duplicate = outletTableScope.find(
+      (other) =>
+        other.id !== table?.id && other.tableNumber.trim().toUpperCase() === cleanEnteredNumber,
+    );
+    if (duplicate) {
+      const dupFloorName =
+        floors.find((f) => f.id === duplicate.floorId)?.name ?? duplicate.floorId;
+      previewConflict =
+        duplicate.floorId === floorId
+          ? `Table ${duplicate.tableNumber} already exists on ${floorName}.`
+          : `Table ${duplicate.tableNumber} is already used on "${dupFloorName}" in this outlet.`;
+    }
+  }
+
+  if (!previewConflict && mode === 'edit' && table) {
     const minX = Math.ceil(previewDims.width / 2 + FLOOR_BORDER_PAD);
     const maxX = Math.floor(FLOOR_MAX_WIDTH - previewDims.width / 2 - FLOOR_BORDER_PAD);
     const minY = Math.ceil(previewDims.height / 2 + FLOOR_BORDER_PAD);
@@ -170,10 +269,12 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
             </h2>
             <span className="text-xs text-[#737780]">{floorName}</span>
           </div>
-          {isDirty && (
+          {(isDirty || mode === 'create') && (
             <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-[#E85D35]">
               <Eye className="h-3 w-3" />
-              Live preview on map · click Save to keep
+              {mode === 'create'
+                ? 'Live preview on map · click Add Table to create'
+                : 'Live preview on map · click Save to keep'}
             </div>
           )}
         </div>
@@ -205,13 +306,14 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
               type="text"
               required
               maxLength={10}
+              autoComplete="off"
               value={tableNumber}
               onChange={(e) => {
                 const next = e.target.value;
                 setTableNumber(next);
                 emitDraft(next, capacity, shape);
               }}
-              placeholder="e.g., T15 or VIP1"
+              placeholder={`e.g., ${suggestedNextNumber} or VIP1`}
               className="mt-1.5 h-11 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 font-mono text-sm uppercase text-[#202124] placeholder:normal-case placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:outline-none"
             />
           </div>

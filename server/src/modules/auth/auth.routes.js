@@ -23,6 +23,10 @@ const updatePinSchema = z.object({
   newPin: z.string().regex(pinRegex, 'New PIN must be exactly 4 digits'),
 });
 
+const impersonateSchema = z.object({
+  userId: z.string().uuid(),
+});
+
 export function createAuthRouter({ env, dbPool }) {
   const router = Router();
   const authRepo = createAuthRepo(dbPool);
@@ -39,6 +43,8 @@ export function createAuthRouter({ env, dbPool }) {
   router.post('/login', authRateLimit, validate({ body: loginSchema }), controller.login);
   router.post('/logout', requireAuth, controller.logout);
   router.get('/me', requireAuth, controller.me);
+  router.get('/test-accounts', requireAuth, controller.listTestAccounts);
+  router.post('/impersonate', requireAuth, validate({ body: impersonateSchema }), controller.impersonate);
   router.post('/verify-pin', authRateLimit, requireAuth, validate({ body: verifyPinSchema }), controller.verifyPin);
   router.patch('/pin', requireAuth, validate({ body: updatePinSchema }), controller.updatePin);
 

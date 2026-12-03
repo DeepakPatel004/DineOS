@@ -28,6 +28,7 @@ import type {
 } from '../types/operations.types';
 
 const ROLE_LABELS: Record<UserRole, string> = {
+  SUPER_ADMIN: 'Super Admin',
   BRAND_ADMIN: 'Brand Admin',
   OUTLET_STAFF: 'Outlet Staff',
   KITCHEN_STAFF: 'Kitchen Staff',
@@ -82,6 +83,7 @@ export function mapApiUser(raw: any): StaffUser {
         ? raw.assignedOutletIds
         : [],
     isActive: raw.isActive ?? true,
+    superAdminSession: raw.superAdminSession ?? null,
   };
 }
 
@@ -302,6 +304,26 @@ export const liveApi = {
     return apiClient.patch<{hasPin: boolean}>('/api/auth/pin', params);
   },
 
+  async listTestAccounts(): Promise<{accounts: StaffUser[]; outlets: Outlet[]}> {
+    const res = await apiClient.get<{accounts: any[]; outlets: any[]}>('/api/auth/test-accounts');
+    return {
+      accounts: (res.accounts ?? []).map(mapApiUser),
+      outlets: (res.outlets ?? []).map(mapApiOutlet),
+    };
+  },
+
+  async impersonateUser(userId: string): Promise<{token: string; user: StaffUser; outlets: Outlet[]}> {
+    const res = await apiClient.post<{token: string; user: any; outlets: any[]}>('/api/auth/impersonate', {
+      userId,
+    });
+    apiClient.setAuthToken(res.token);
+    return {
+      token: res.token,
+      user: mapApiUser(res.user),
+      outlets: (res.outlets ?? []).map(mapApiOutlet),
+    };
+  },
+
   // --- OUTLETS ---
   async listOutlets(includeInactive = true): Promise<Outlet[]> {
     const rows = await apiClient.get<any[]>(`/api/outlets?includeInactive=${includeInactive ? 'true' : 'false'}`);
@@ -504,6 +526,13 @@ export const liveApi = {
       isAvailable,
     });
     return mapApiMenuItem(row);
+  },
+
+  async deleteMenuItem(
+    itemId: string,
+    permanent = true,
+  ): Promise<{id: string; deleted: boolean; archived?: boolean; isActive: boolean}> {
+    return apiClient.delete(`/api/menu/items/${itemId}?permanent=${permanent ? 'true' : 'false'}`);
   },
 
   // --- INVENTORY & RECIPES ---

@@ -2,6 +2,7 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {QueryClient, QueryClientProvider, useQuery, useQueryClient} from '@tanstack/react-query';
 import {ToastContainer} from './components/ui/StateViews';
 import {LoginScreen} from './features/auth/components/LoginScreen';
+import {SuperAdminHub} from './features/auth/components/SuperAdminHub';
 import {DashboardScreen} from './features/dashboard/components/DashboardScreen';
 import {FloorScreen} from './features/floor/components/FloorScreen';
 import {
@@ -49,6 +50,7 @@ function DineOSWorkspace() {
     Boolean(apiClient.getAuthToken()),
   );
   const [currentUser, setCurrentUser] = useState<StaffUser | null>(null);
+  const [showSuperAdminHub, setShowSuperAdminHub] = useState(false);
   const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
   const [statePreview, setStatePreview] = useState<StatePreviewOverride>('none');
 
@@ -60,7 +62,7 @@ function DineOSWorkspace() {
 
   const handleStoreMutated = useCallback(() => {
     setStoreRevision((r) => r + 1);
-    void qc.invalidateQueries();
+    void qc.invalidateQueries({refetchType: 'active'});
   }, [qc]);
 
   const routeUserIntoWorkspace = useCallback(
@@ -93,6 +95,7 @@ function DineOSWorkspace() {
     apiClient.setOnUnauthorized(() => {
       if (cancelled) return;
       setCurrentUser(null);
+      setShowSuperAdminHub(false);
       setSelectedOutletId('');
       setSelectedFloorId('');
       setSelectedTableId(null);
@@ -116,6 +119,7 @@ function DineOSWorkspace() {
           user,
           outlets.map((o) => o.id),
         );
+        setShowSuperAdminHub(user.role === 'SUPER_ADMIN');
       })
       .catch(() => {
         if (cancelled) return;
@@ -205,7 +209,10 @@ function DineOSWorkspace() {
         outletId: r.outletId,
       }));
     },
-    enabled: Boolean(currentUser && currentUser.role === 'BRAND_ADMIN'),
+    enabled: Boolean(
+      currentUser &&
+        (currentUser.role === 'BRAND_ADMIN' || currentUser.role === 'SUPER_ADMIN'),
+    ),
     staleTime: 20_000,
   });
 
@@ -232,6 +239,7 @@ function DineOSWorkspace() {
         user,
         outlets.map((o) => o.id),
       );
+      setShowSuperAdminHub(user.role === 'SUPER_ADMIN');
       showToast({
         title: `Signed in as ${user.name}`,
         description: user.roleLabel,
@@ -244,6 +252,21 @@ function DineOSWorkspace() {
         error: err instanceof Error ? err.message : 'Invalid email or password.',
       };
     }
+  };
+
+  const handleImpersonateAccount = async (userId: string) => {
+    const {user, outlets} = await liveApi.impersonateUser(userId);
+    qc.clear();
+    routeUserIntoWorkspace(
+      user,
+      outlets.map((o) => o.id),
+    );
+    setShowSuperAdminHub(false);
+    showToast({
+      title: `Switched to ${user.name}`,
+      description: `${user.roleLabel} · Direct testing session`,
+      tone: 'info',
+    });
   };
 
   const handleVerifyLockPin = async (pin: string) => {
@@ -285,6 +308,7 @@ function DineOSWorkspace() {
     await liveApi.logout();
     qc.clear();
     setCurrentUser(null);
+    setShowSuperAdminHub(false);
     setSelectedOutletId('');
     setSelectedFloorId('');
     setSelectedTableId(null);
@@ -522,8 +546,13 @@ function DineOSWorkspace() {
     try {
       if (payload.targetCount > currentCount) {
         const allOutletTables = await liveApi.listAllOutletTables(effectiveOutletId);
-        const existingNums = new Set(allOutletTables.map((t) => t.tableNumber.toUpperCase()));
-        let seq = allOutletTables.length + 1;
+        const existingNums = new Set(allOutletTables.map((t) => t.tableNumber.trim().toUpperCase()));
+        let maxSeq = 0;
+        for (const t of allOutletTables) {
+          const match = /^T(\d+)$/i.exec(t.tableNumber.trim());
+          if (match) maxSeq = Math.max(maxSeq, Number(match[1]));
+        }
+        let seq = Math.max(maxSeq + 1, 1);
         const needed = payload.targetCount - currentCount;
         for (let i = 0; i < needed; i += 1) {
           let label = `T${String(seq).padStart(2, '0')}`;
@@ -624,8 +653,13 @@ function DineOSWorkspace() {
     if (!effectiveOutletId || !permissions.canManageTables) return;
     try {
       const allOutletTables = await liveApi.listAllOutletTables(effectiveOutletId);
-      const existingNums = new Set(allOutletTables.map((t) => t.tableNumber.toUpperCase()));
-      let seq = allOutletTables.length + 1;
+      const existingNums = new Set(allOutletTables.map((t) => t.tableNumber.trim().toUpperCase()));
+      let maxSeq = 0;
+      for (const t of allOutletTables) {
+        const match = /^T(\d+)$/i.exec(t.tableNumber.trim());
+        if (match) maxSeq = Math.max(maxSeq, Number(match[1]));
+      }
+      let seq = Math.max(maxSeq + 1, 1);
       const count = Math.max(1, payload.initialTables || 2);
       let firstCreatedFloorId = '';
 
@@ -764,6 +798,23 @@ function DineOSWorkspace() {
     );
   }
 
+  const isSuperAdminCapable =
+    currentUser.role === 'SUPER_ADMIN' || Boolean(currentUser.superAdminSession);
+
+  if (showSuperAdminHub && isSuperAdminCapable) {
+    return (
+      <>
+        <SuperAdminHub
+          currentUser={currentUser}
+          onSelectAccount={handleImpersonateAccount}
+          onContinueAsAdmin={() => setShowSuperAdminHub(false)}
+          onLogout={handleLogout}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
   return (
     <>
       <AppShell
@@ -777,6 +828,7 @@ function DineOSWorkspace() {
         onNotificationSelect={handleNotificationSelect}
         onVerifyLockPin={handleVerifyLockPin}
         onUpdateLockPin={handleUpdateLockPin}
+        onOpenRoleSwitcher={isSuperAdminCapable ? () => setShowSuperAdminHub(true) : undefined}
         onLogout={handleLogout}
       >
         {effectiveNav === 'floor' && (

@@ -50,6 +50,10 @@ type DateRangeFilter = 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'ALL';
 type AuditCategoryFilter = 'ALL' | AuditLogEntry['category'];
 
 const ROLE_META: Record<UserRole, {label: string; badgeClass: string}> = {
+  SUPER_ADMIN: {
+    label: 'Super Admin',
+    badgeClass: 'border-[#202124]/25 bg-[#202124] text-white',
+  },
   BRAND_ADMIN: {
     label: 'Brand Admin',
     badgeClass: 'border-[#F5C3B3] bg-[#FFF4F0] text-[#E85D35]',

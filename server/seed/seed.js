@@ -8,6 +8,7 @@ import { loadEnv } from '../src/config/env.js';
 const __filename = fileURLToPath(import.meta.url);
 
 export const DEMO_USER_PASSWORD = process.env.SEED_DEMO_PASSWORD || 'DineOS@2026';
+export const SUPER_ADMIN_PASSWORD = process.env.SEED_SUPER_ADMIN_PASSWORD || 'SuperAdmin@2026';
 
 export const SEED_BRAND = {
   name: 'Urban Fork',
@@ -453,6 +454,7 @@ export async function resetDatabase(pool) {
 
 export async function seedDatabase(pool, { bcryptRounds = 10 } = {}) {
   const passwordHash = await bcrypt.hash(DEMO_USER_PASSWORD, bcryptRounds);
+  const superAdminPasswordHash = await bcrypt.hash(SUPER_ADMIN_PASSWORD, bcryptRounds);
 
   return withTransaction(pool, async (client) => {
     // 1. Brand
@@ -493,9 +495,18 @@ export async function seedDatabase(pool, { bcryptRounds = 10 } = {}) {
 
     const usersSpec = [
       {
+        email: 'superadmin@urbanfork.in',
+        fullName: 'System Super Admin',
+        role: 'SUPER_ADMIN',
+        passwordHash: superAdminPasswordHash,
+        pinHash: null,
+        outlets: [chd.id, moh.id],
+      },
+      {
         email: 'admin@urbanfork.in',
         fullName: 'Aarav Mehta (Brand Admin)',
         role: 'BRAND_ADMIN',
+        passwordHash,
         pinHash: null,
         outlets: [chd.id, moh.id],
       },
@@ -503,6 +514,7 @@ export async function seedDatabase(pool, { bcryptRounds = 10 } = {}) {
         email: 'staff.chd@urbanfork.in',
         fullName: 'Riya Sharma (Chandigarh POS)',
         role: 'OUTLET_STAFF',
+        passwordHash,
         pinHash: pinHashes['1111'],
         outlets: [chd.id],
       },
@@ -510,6 +522,7 @@ export async function seedDatabase(pool, { bcryptRounds = 10 } = {}) {
         email: 'kitchen.chd@urbanfork.in',
         fullName: 'Vikram Singh (Chandigarh Kitchen)',
         role: 'KITCHEN_STAFF',
+        passwordHash,
         pinHash: pinHashes['2222'],
         outlets: [chd.id],
       },
@@ -517,6 +530,7 @@ export async function seedDatabase(pool, { bcryptRounds = 10 } = {}) {
         email: 'staff.moh@urbanfork.in',
         fullName: 'Kabir Gill (Mohali POS)',
         role: 'OUTLET_STAFF',
+        passwordHash,
         pinHash: pinHashes['3333'],
         outlets: [moh.id],
       },
@@ -524,6 +538,7 @@ export async function seedDatabase(pool, { bcryptRounds = 10 } = {}) {
         email: 'kitchen.moh@urbanfork.in',
         fullName: 'Simran Kaur (Mohali Kitchen)',
         role: 'KITCHEN_STAFF',
+        passwordHash,
         pinHash: pinHashes['4444'],
         outlets: [moh.id],
       },
@@ -542,13 +557,13 @@ export async function seedDatabase(pool, { bcryptRounds = 10 } = {}) {
     if (toInsert.length > 0) {
       const { rows: insertedUsers } = await client.query(
         `INSERT INTO app_user (brand_id, email, password_hash, full_name, role, pin_hash)
-         SELECT $1, u.email, $2, u.full_name, u.role, u.pin_hash
-         FROM UNNEST($3::text[], $4::text[], $5::text[], $6::text[]) AS u(email, full_name, role, pin_hash)
+         SELECT $1, u.email, u.password_hash, u.full_name, u.role, u.pin_hash
+         FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[], $6::text[]) AS u(email, password_hash, full_name, role, pin_hash)
          RETURNING id, LOWER(email) AS email`,
         [
           brand.id,
-          passwordHash,
           toInsert.map((u) => u.email),
+          toInsert.map((u) => u.passwordHash),
           toInsert.map((u) => u.fullName),
           toInsert.map((u) => u.role),
           toInsert.map((u) => u.pinHash),
@@ -562,14 +577,14 @@ export async function seedDatabase(pool, { bcryptRounds = 10 } = {}) {
         `UPDATE app_user a
          SET full_name = u.full_name,
              role = u.role,
-             password_hash = $1,
+             password_hash = u.password_hash,
              pin_hash = u.pin_hash,
              is_active = TRUE
-         FROM UNNEST($2::uuid[], $3::text[], $4::text[], $5::text[]) AS u(id, full_name, role, pin_hash)
+         FROM UNNEST($1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[]) AS u(id, password_hash, full_name, role, pin_hash)
          WHERE a.id = u.id`,
         [
-          passwordHash,
           toUpdate.map((u) => existingUserMap.get(u.email.toLowerCase())),
+          toUpdate.map((u) => u.passwordHash),
           toUpdate.map((u) => u.fullName),
           toUpdate.map((u) => u.role),
           toUpdate.map((u) => u.pinHash),

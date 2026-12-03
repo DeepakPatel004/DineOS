@@ -3,6 +3,8 @@ import { forbidden, notFound, unauthorized } from '../errors/AppError.js';
 import { verifyAccessToken } from './jwt.js';
 
 const uuidSchema = z.string().uuid();
+const AUTH_USER_CACHE_TTL_MS = 5_000;
+const authUserCache = new Map();
 
 export function computeInitials(fullName) {
   const clean = (fullName || '').replace(/\(.*?\)/g, '').trim();
@@ -39,6 +41,16 @@ export function authenticate({ env, dbPool }) {
         throw unauthorized('Invalid token subject.', 'INVALID_TOKEN');
       }
 
+      const useCache = !env?.isTest;
+      const cacheKey = `${claims.sub}:${claims.impersonatedBy || ''}`;
+      if (useCache) {
+        const cached = authUserCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          req.user = cached.user;
+          return next();
+        }
+      }
+
       const { rows } = await dbPool.query(
         `SELECT
            u.id,
@@ -57,7 +69,7 @@ export function authenticate({ env, dbPool }) {
              ARRAY[]::uuid[]
            ) AS assigned_outlet_ids,
            CASE
-             WHEN u.role = 'BRAND_ADMIN' THEN COALESCE(
+             WHEN u.role IN ('BRAND_ADMIN', 'SUPER_ADMIN') THEN COALESCE(
                (SELECT ARRAY_AGG(o.id)
                 FROM outlet o
                 WHERE o.brand_id = u.brand_id AND o.is_active = TRUE),
@@ -79,8 +91,29 @@ export function authenticate({ env, dbPool }) {
         throw unauthorized('User account is inactive.', 'USER_INACTIVE');
       }
 
+      let superAdminSession = null;
+      if (claims.impersonatedBy && uuidSchema.safeParse(claims.impersonatedBy).success) {
+        const { rows: saRows } = await dbPool.query(
+          `SELECT id, email, full_name
+           FROM app_user
+           WHERE id = $1
+             AND brand_id = $2
+             AND role = 'SUPER_ADMIN'
+             AND is_active = TRUE`,
+          [claims.impersonatedBy, userRow.brand_id]
+        );
+        if (saRows.length === 0) {
+          throw unauthorized('Impersonating super admin session is no longer valid.', 'INVALID_TOKEN');
+        }
+        superAdminSession = {
+          id: saRows[0].id,
+          email: saRows[0].email,
+          fullName: saRows[0].full_name,
+        };
+      }
+
       const accessibleOutletIds =
-        userRow.role === 'BRAND_ADMIN'
+        userRow.role === 'BRAND_ADMIN' || userRow.role === 'SUPER_ADMIN'
           ? userRow.brand_outlet_ids || []
           : userRow.assigned_outlet_ids || [];
 
@@ -95,7 +128,18 @@ export function authenticate({ env, dbPool }) {
         accessibleOutletIds,
         hasPin: Boolean(userRow.has_pin),
         pinChangedByUser: Boolean(userRow.pin_changed_by_user),
+        superAdminSession,
       };
+
+      if (useCache) {
+        if (authUserCache.size > 200) {
+          authUserCache.clear();
+        }
+        authUserCache.set(cacheKey, {
+          user: req.user,
+          expiresAt: Date.now() + AUTH_USER_CACHE_TTL_MS,
+        });
+      }
 
       next();
     } catch (err) {
@@ -112,7 +156,10 @@ export function requireRole(...allowedRoles) {
     if (!req.user) {
       return next(unauthorized('Authentication required.'));
     }
-    if (!allowedRoles.includes(req.user.role)) {
+    const isPermitted =
+      allowedRoles.includes(req.user.role) ||
+      (req.user.role === 'SUPER_ADMIN' && allowedRoles.includes('BRAND_ADMIN'));
+    if (!isPermitted) {
       return next(forbidden('You do not have permission to perform this action.'));
     }
     return next();

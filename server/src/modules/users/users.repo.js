@@ -20,6 +20,7 @@ export function createUsersRepo(dbPool) {
          FROM app_user u
          LEFT JOIN user_outlet uo ON uo.user_id = u.id
          WHERE u.brand_id = $1
+           AND u.role <> 'SUPER_ADMIN'
          GROUP BY u.id
          ORDER BY u.role ASC, u.full_name ASC`,
         [brandId]

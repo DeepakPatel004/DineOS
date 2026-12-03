@@ -1,7 +1,7 @@
 import bcrypt from 'bcrypt';
 import { computeInitials } from '../../common/auth/authMiddleware.js';
 import { signAccessToken } from '../../common/auth/jwt.js';
-import { badRequest, unauthorized } from '../../common/errors/AppError.js';
+import { badRequest, forbidden, notFound, unauthorized } from '../../common/errors/AppError.js';
 
 function formatOutletRow(row) {
   return {
@@ -18,6 +18,20 @@ function formatOutletRow(row) {
 }
 
 export function createAuthService({ authRepo, env }) {
+  function assertCanImpersonate(user) {
+    if (user?.role === 'SUPER_ADMIN') {
+      return {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+      };
+    }
+    if (user?.superAdminSession?.id) {
+      return user.superAdminSession;
+    }
+    throw forbidden('Only Super Admin can switch directly into another account.');
+  }
+
   return {
     async login({ email, password }) {
       const user = await authRepo.findUserByEmail(email);
@@ -35,7 +49,7 @@ export function createAuthService({ authRepo, env }) {
       }
 
       const outlets =
-        user.role === 'BRAND_ADMIN'
+        user.role === 'BRAND_ADMIN' || user.role === 'SUPER_ADMIN'
           ? await authRepo.findActiveOutletsByBrand(user.brand_id)
           : await authRepo.findOutletsByIds(user.assigned_outlet_ids);
 
@@ -77,6 +91,7 @@ export function createAuthService({ authRepo, env }) {
           outlets: outlets.map(formatOutletRow),
           hasPin: Boolean(user.pin_hash),
           pinChangedByUser: Boolean(user.pin_changed_by_user),
+          superAdminSession: null,
         },
       };
     },
@@ -94,7 +109,7 @@ export function createAuthService({ authRepo, env }) {
 
     async getMe({ user }) {
       const outlets =
-        user.role === 'BRAND_ADMIN'
+        user.role === 'BRAND_ADMIN' || user.role === 'SUPER_ADMIN'
           ? await authRepo.findActiveOutletsByBrand(user.brandId)
           : await authRepo.findOutletsByIds(user.assignedOutletIds);
 
@@ -111,6 +126,90 @@ export function createAuthService({ authRepo, env }) {
           outlets: outlets.map(formatOutletRow),
           hasPin: user.hasPin,
           pinChangedByUser: user.pinChangedByUser,
+          superAdminSession: user.superAdminSession ?? null,
+        },
+      };
+    },
+
+    async listTestAccounts({ user }) {
+      assertCanImpersonate(user);
+      const [rows, brandOutlets] = await Promise.all([
+        authRepo.listActiveBrandUsersForImpersonation(user.brandId),
+        authRepo.findActiveOutletsByBrand(user.brandId),
+      ]);
+      const outlets = brandOutlets.map(formatOutletRow);
+      return {
+        outlets,
+        accounts: rows.map((r) => ({
+          id: r.id,
+          brandId: r.brand_id,
+          email: r.email,
+          fullName: r.full_name,
+          initials: computeInitials(r.full_name),
+          role: r.role,
+          assignedOutletIds: r.assigned_outlet_ids || [],
+          accessibleOutletIds:
+            r.role === 'BRAND_ADMIN' ? outlets.map((o) => o.id) : r.assigned_outlet_ids || [],
+          hasPin: Boolean(r.has_pin),
+          pinChangedByUser: Boolean(r.pin_changed_by_user),
+          isActive: r.is_active,
+        })),
+      };
+    },
+
+    async impersonateUser({ user, targetUserId }) {
+      const superAdmin = assertCanImpersonate(user);
+      const target = await authRepo.findUserById(targetUserId);
+      if (!target || target.brand_id !== user.brandId || !target.is_active) {
+        throw notFound('Target user account not found or inactive.');
+      }
+
+      const outlets =
+        target.role === 'BRAND_ADMIN' || target.role === 'SUPER_ADMIN'
+          ? await authRepo.findActiveOutletsByBrand(target.brand_id)
+          : await authRepo.findOutletsByIds(target.assigned_outlet_ids);
+      const accessibleOutletIds = outlets.map((o) => o.id);
+      const isReturningToSelf = target.id === superAdmin.id;
+
+      const token = signAccessToken(
+        {
+          sub: target.id,
+          brandId: target.brand_id,
+          role: target.role,
+          outletIds: accessibleOutletIds,
+          ...(isReturningToSelf ? {} : { impersonatedBy: superAdmin.id }),
+        },
+        {
+          secret: env.jwtSecret,
+          expiresIn: env.jwtExpiresIn,
+        }
+      );
+
+      await authRepo.writeAuditLog({
+        brandId: target.brand_id,
+        actorUserId: target.id,
+        impersonatedBy: isReturningToSelf ? null : superAdmin.id,
+        action: isReturningToSelf ? 'SUPER_ADMIN_RESTORED' : 'SUPER_ADMIN_IMPERSONATE',
+        entityType: 'app_user',
+        entityId: target.id,
+        metadata: { targetRole: target.role, targetEmail: target.email },
+      });
+
+      return {
+        token,
+        user: {
+          id: target.id,
+          brandId: target.brand_id,
+          email: target.email,
+          fullName: target.full_name,
+          initials: computeInitials(target.full_name),
+          role: target.role,
+          assignedOutletIds: target.assigned_outlet_ids || [],
+          accessibleOutletIds,
+          outlets: outlets.map(formatOutletRow),
+          hasPin: Boolean(target.has_pin),
+          pinChangedByUser: Boolean(target.pin_changed_by_user),
+          superAdminSession: isReturningToSelf ? null : superAdmin,
         },
       };
     },

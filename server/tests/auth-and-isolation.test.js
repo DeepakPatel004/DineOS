@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEMO_USER_PASSWORD } from '../seed/seed.js';
+import { DEMO_USER_PASSWORD, SUPER_ADMIN_PASSWORD } from '../seed/seed.js';
 import { createApp } from '../src/app.js';
 import { createTestPool, getTestDbEnv, prepareTestDatabase } from './helpers/testDb.js';
 
@@ -216,5 +216,52 @@ describe.skipIf(!hasTestDb)('Phase 2 — Authentication, Roles & Outlet Isolatio
     const actions = auditRes.body.data.map((entry) => entry.action);
     expect(actions).toContain('USER_CREATED');
     expect(actions).toContain('USER_UPDATED');
+  });
+
+  it('allows Super Admin direct testing switch while blocking non-super-admins', async () => {
+    const adminLogin = await loginAs('admin@urbanfork.in');
+    expect(adminLogin.status).toBe(200);
+    const adminToken = adminLogin.body.data.token;
+
+    // Regular Brand Admin cannot access Super Admin test switcher endpoints
+    const forbiddenList = await request(app)
+      .get('/api/auth/test-accounts')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(forbiddenList.status).toBe(403);
+
+    // Super Admin logs in with Super Admin credentials
+    const saLogin = await loginAs('superadmin@urbanfork.in', SUPER_ADMIN_PASSWORD);
+    expect(saLogin.status).toBe(200);
+    expect(saLogin.body.data.user.role).toBe('SUPER_ADMIN');
+    const saToken = saLogin.body.data.token;
+
+    const accountsRes = await request(app)
+      .get('/api/auth/test-accounts')
+      .set('Authorization', `Bearer ${saToken}`);
+    expect(accountsRes.status).toBe(200);
+    const chdStaff = accountsRes.body.data.accounts.find((a) => a.email === 'staff.chd@urbanfork.in');
+    expect(chdStaff).toBeDefined();
+
+    // Super Admin switches directly into Chandigarh Outlet Staff session
+    const impRes = await request(app)
+      .post('/api/auth/impersonate')
+      .set('Authorization', `Bearer ${saToken}`)
+      .send({ userId: chdStaff.id });
+    expect(impRes.status).toBe(200);
+    expect(impRes.body.data.user.role).toBe('OUTLET_STAFF');
+    expect(impRes.body.data.user.superAdminSession?.email).toBe('superadmin@urbanfork.in');
+
+    const switchedToken = impRes.body.data.token;
+    // Switched session obeys OUTLET_STAFF permissions (blocked from admin /api/users)
+    const usersBlocked = await request(app)
+      .get('/api/users')
+      .set('Authorization', `Bearer ${switchedToken}`);
+    expect(usersBlocked.status).toBe(403);
+
+    // But still retains Super Admin switch-role capability
+    const canSwitchAgain = await request(app)
+      .get('/api/auth/test-accounts')
+      .set('Authorization', `Bearer ${switchedToken}`);
+    expect(canSwitchAgain.status).toBe(200);
   });
 });

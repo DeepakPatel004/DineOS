@@ -333,6 +333,27 @@ export function createMenuRepo(dbPool) {
       );
     },
 
+    async hasMenuItemOrderHistory(client, itemId) {
+      const { rows } = await client.query(
+        'SELECT EXISTS (SELECT 1 FROM order_line WHERE menu_item_id = $1) AS used',
+        [itemId]
+      );
+      return Boolean(rows[0]?.used);
+    },
+
+    async deleteMenuItemHard(client, itemId, brandId) {
+      await client.query('DELETE FROM recipe_component WHERE menu_item_id = $1', [itemId]);
+      await client.query('DELETE FROM outlet_item_availability WHERE menu_item_id = $1 AND brand_id = $2', [
+        itemId,
+        brandId,
+      ]);
+      const { rowCount } = await client.query('DELETE FROM menu_item WHERE id = $1 AND brand_id = $2', [
+        itemId,
+        brandId,
+      ]);
+      return rowCount > 0;
+    },
+
     async writeAuditLog(client, { brandId, outletId = null, actorUserId, action, entityType, entityId = null, metadata = {} }) {
       await client.query(
         `INSERT INTO audit_log (brand_id, outlet_id, actor_user_id, action, entity_type, entity_id, metadata)

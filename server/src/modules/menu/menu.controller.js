@@ -156,9 +156,12 @@ export function createMenuController(menuService) {
 
     async deactivateItem(req, res, next) {
       try {
+        const permanent =
+          req.query?.permanent === 'true' || req.query?.permanent === true;
         const item = await menuService.deactivateItem({
           actor: req.user,
           itemId: req.params.itemId,
+          permanent,
         });
         return sendSuccess(res, item);
       } catch (err) {

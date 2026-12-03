@@ -138,6 +138,18 @@ export function createTablesRepo(dbPool) {
       return rows[0];
     },
 
+    async findTableByOutletAndNumber(client, outletId, tableNumber) {
+      const { rows } = await client.query(
+        `SELECT id, outlet_id, table_number, floor_name, is_active
+         FROM dining_table
+         WHERE outlet_id = $1 AND LOWER(table_number) = LOWER($2)
+         LIMIT 1
+         FOR UPDATE`,
+        [outletId, tableNumber]
+      );
+      return rows[0] || null;
+    },
+
     async updateTable(client, tableId, fields) {
       const sets = [];
       const params = [];

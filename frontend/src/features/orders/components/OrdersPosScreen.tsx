@@ -74,6 +74,9 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   const [payReference, setPayReference] = useState('');
   const [isBusy, setIsBusy] = useState(false);
 
+  const canApplyOrderDiscount =
+    currentUser.role === 'BRAND_ADMIN' || currentUser.role === 'SUPER_ADMIN';
+
   const ordersQuery = useQuery({
     queryKey: ['orders', outletId],
     queryFn: () => liveApi.listOrders(outletId),
@@ -304,7 +307,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   };
 
   const handleApplyDiscount = async () => {
-    if (!activeOrder) return;
+    if (!activeOrder || !canApplyOrderDiscount) return;
     const numeric = Number(discountValue);
     if (Number.isNaN(numeric) || numeric < 0) return;
     try {
@@ -334,7 +337,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeOrder || isBusy) return;
+    if (!activeOrder || isBusy || payMethod !== 'CASH') return;
     const amount = Number(payAmount);
     if (Number.isNaN(amount) || amount <= 0) {
       onNotify({title: 'Enter a valid payment amount', tone: 'warning'});
@@ -1159,47 +1162,49 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                     </tbody>
                   </table>
 
-                  {/* Order-level Discount (frozen once first payment recorded) */}
-                  <div className="mt-4 rounded-xl border border-[#E5E7EB] bg-[#F5F6F8] p-3">
-                    <div className="flex items-center justify-between text-xs font-semibold text-[#202124]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Percent className="h-3.5 w-3.5 text-[#E85D35]" />
-                        Order Discount
-                      </span>
-                      {activeOrder.billFrozen && (
-                        <span className="text-[11px] font-medium text-[#C97A10]">Frozen</span>
-                      )}
+                  {/* Order-level Discount (Admin only, frozen once first payment recorded) */}
+                  {canApplyOrderDiscount && (
+                    <div className="mt-4 rounded-xl border border-[#E5E7EB] bg-[#F5F6F8] p-3">
+                      <div className="flex items-center justify-between text-xs font-semibold text-[#202124]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Percent className="h-3.5 w-3.5 text-[#E85D35]" />
+                          Order Discount
+                        </span>
+                        {activeOrder.billFrozen && (
+                          <span className="text-[11px] font-medium text-[#C97A10]">Frozen</span>
+                        )}
+                      </div>
+                      <div className="mt-2 flex gap-1.5">
+                        <select
+                          disabled={activeOrder.billFrozen}
+                          value={discountType}
+                          onChange={(e) => setDiscountType(e.target.value as OrderDiscount['type'])}
+                          className="h-9 rounded-lg border border-[#D1D5DB] bg-white px-2 text-xs"
+                        >
+                          <option value="PERCENT">% Off</option>
+                          <option value="FIXED">₹ Fixed</option>
+                        </select>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          disabled={activeOrder.billFrozen}
+                          value={discountValue}
+                          onChange={(e) => setDiscountValue(e.target.value)}
+                          placeholder={discountType === 'PERCENT' ? 'e.g. 10' : 'e.g. 100'}
+                          className="h-9 min-w-0 flex-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 font-mono text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={activeOrder.billFrozen}
+                          onClick={handleApplyDiscount}
+                          className="h-9 rounded-lg bg-[#202124] px-3 text-xs font-medium text-white disabled:opacity-40"
+                        >
+                          Apply
+                        </button>
+                      </div>
                     </div>
-                    <div className="mt-2 flex gap-1.5">
-                      <select
-                        disabled={activeOrder.billFrozen}
-                        value={discountType}
-                        onChange={(e) => setDiscountType(e.target.value as OrderDiscount['type'])}
-                        className="h-9 rounded-lg border border-[#D1D5DB] bg-white px-2 text-xs"
-                      >
-                        <option value="PERCENT">% Off</option>
-                        <option value="FIXED">₹ Fixed</option>
-                      </select>
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        disabled={activeOrder.billFrozen}
-                        value={discountValue}
-                        onChange={(e) => setDiscountValue(e.target.value)}
-                        placeholder={discountType === 'PERCENT' ? 'e.g. 10' : 'e.g. 100'}
-                        className="h-9 min-w-0 flex-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 font-mono text-xs"
-                      />
-                      <button
-                        type="button"
-                        disabled={activeOrder.billFrozen}
-                        onClick={handleApplyDiscount}
-                        className="h-9 rounded-lg bg-[#202124] px-3 text-xs font-medium text-white disabled:opacity-40"
-                      >
-                        Apply
-                      </button>
-                    </div>
-                  </div>
+                  )}
                 </div>
 
                 <div className="mt-4 space-y-1 border-t border-[#E5E7EB] pt-3 text-xs">
@@ -1207,10 +1212,12 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                     <span>Subtotal</span>
                     <span className="font-mono tabular-nums">{formatINR(billCalc.subtotal, true)}</span>
                   </div>
-                  <div className="flex justify-between text-[#1E8E5A]">
-                    <span>Order Discount</span>
-                    <span className="font-mono tabular-nums">-{formatINR(billCalc.discountTotal, true)}</span>
-                  </div>
+                  {(canApplyOrderDiscount || billCalc.discountTotal > 0) && (
+                    <div className="flex justify-between text-[#1E8E5A]">
+                      <span>Order Discount</span>
+                      <span className="font-mono tabular-nums">-{formatINR(billCalc.discountTotal, true)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-[#737780]">
                     <span>Tax</span>
                     <span className="font-mono tabular-nums">{formatINR(billCalc.taxTotal, true)}</span>
@@ -1241,7 +1248,17 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                   </div>
 
                   {billCalc.outstandingBalance > 0 && (
-                    <form onSubmit={handleRecordPayment} className="mt-4 space-y-3">
+                    <form
+                      onSubmit={(e) => {
+                        if (payMethod === 'UPI') {
+                          e.preventDefault();
+                          void handleRazorpayCheckout();
+                          return;
+                        }
+                        void handleRecordPayment(e);
+                      }}
+                      className="mt-4 space-y-3"
+                    >
                       <div>
                         <label className="block text-xs font-semibold text-[#202124]">
                           Payment Method
@@ -1258,7 +1275,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                                   : 'border-[#E5E7EB] bg-white text-[#202124] hover:bg-[#F5F6F8]'
                               }`}
                             >
-                              {method}
+                              {method === 'UPI' ? 'UPI (Pay Online)' : 'CASH'}
                             </button>
                           ))}
                         </div>
@@ -1290,49 +1307,45 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                         />
                       </div>
 
-                      <div>
-                        <label htmlFor="pay-ref" className="block text-xs font-semibold text-[#202124]">
-                          Reference <span className="font-normal text-[#737780]">(optional)</span>
-                        </label>
-                        <input
-                          id="pay-ref"
-                          type="text"
-                          value={payReference}
-                          onChange={(e) => setPayReference(e.target.value)}
-                          placeholder={
-                            payMethod === 'UPI'
-                              ? 'UPI UTR / transaction ID (optional)'
-                              : 'Receipt / cash slip note (optional)'
-                          }
-                          className="mt-1 h-10 w-full rounded-lg border border-[#D1D5DB] px-3 text-xs focus:border-[#E85D35] focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="flex flex-col gap-2">
-                        <button
-                          type="submit"
-                          disabled={isBusy}
-                          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#E85D35] text-xs font-semibold text-white hover:bg-[#D44E28] disabled:opacity-60"
-                        >
-                          <CreditCard className="h-4 w-4" />
-                          Record {payMethod} Payment
-                        </button>
-                        {payMethod === 'UPI' && (
-                          <div className="space-y-1.5">
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={handleRazorpayCheckout}
-                              className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-[#202124] bg-[#202124] text-xs font-semibold text-white hover:bg-[#33353A] disabled:opacity-60"
-                            >
-                              Pay via Razorpay UPI (Test)
-                            </button>
-                            <p className="text-[11px] leading-snug text-[#737780]">
-                              Test UPI ID: <code className="font-mono text-[#202124]">success@razorpay</code>. If UPI is missing inside the popup, enable UPI under Razorpay Dashboard &rarr; Account &amp; Settings &rarr; Payment Methods.
-                            </p>
+                      {payMethod === 'CASH' ? (
+                        <>
+                          <div>
+                            <label htmlFor="pay-ref" className="block text-xs font-semibold text-[#202124]">
+                              Reference <span className="font-normal text-[#737780]">(optional)</span>
+                            </label>
+                            <input
+                              id="pay-ref"
+                              type="text"
+                              value={payReference}
+                              onChange={(e) => setPayReference(e.target.value)}
+                              placeholder="Receipt / cash slip note (optional)"
+                              className="mt-1 h-10 w-full rounded-lg border border-[#D1D5DB] px-3 text-xs focus:border-[#E85D35] focus:outline-none"
+                            />
                           </div>
-                        )}
-                      </div>
+
+                          <button
+                            type="submit"
+                            disabled={isBusy}
+                            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#E85D35] text-xs font-semibold text-white hover:bg-[#D44E28] disabled:opacity-60"
+                          >
+                            <CreditCard className="h-4 w-4" />
+                            Record Cash Payment
+                          </button>
+                        </>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <button
+                            type="submit"
+                            disabled={isBusy}
+                            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#202124] text-xs font-semibold text-white hover:bg-[#33353A] disabled:opacity-60"
+                          >
+                            Pay Online via Razorpay (UPI)
+                          </button>
+                          <p className="text-[11px] leading-snug text-[#737780]">
+                            Test UPI ID: <code className="font-mono text-[#202124]">success@razorpay</code>. If UPI is missing inside the popup, enable UPI under Razorpay Dashboard &rarr; Account &amp; Settings &rarr; Payment Methods.
+                          </p>
+                        </div>
+                      )}
                     </form>
                   )}
 

@@ -15,7 +15,7 @@ import type {
   TakeawayOrderResult,
 } from '@/src/features/floor/types/floor.types';
 
-export type UserRole = 'BRAND_ADMIN' | 'OUTLET_STAFF' | 'KITCHEN_STAFF';
+export type UserRole = 'SUPER_ADMIN' | 'BRAND_ADMIN' | 'OUTLET_STAFF' | 'KITCHEN_STAFF';
 
 export interface StaffUser {
   id: string;
@@ -30,6 +30,11 @@ export interface StaffUser {
   assignedOutletIds: string[];
   accessibleOutletIds?: string[];
   isActive: boolean;
+  superAdminSession?: {
+    id: string;
+    email: string;
+    fullName: string;
+  } | null;
 }
 
 export type DiscountScope = 'ALL' | string[];
@@ -271,6 +276,19 @@ export const ROLE_PERMISSIONS: Record<
     canUseLockScreen: boolean;
   }
 > = {
+  SUPER_ADMIN: {
+    allowedNav: ['dashboard', 'menu', 'inventory', 'floor'],
+    defaultNav: 'dashboard',
+    canSwitchOutlet: true,
+    canManageMenu: true,
+    canManageInventory: true,
+    canManageTables: true,
+    canManageStaff: true,
+    canViewPrices: true,
+    canOperatePos: false,
+    canOperateKds: false,
+    canUseLockScreen: false,
+  },
   BRAND_ADMIN: {
     allowedNav: ['dashboard', 'menu', 'inventory', 'floor'],
     defaultNav: 'dashboard',

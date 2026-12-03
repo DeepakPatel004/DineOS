@@ -197,10 +197,16 @@ describe.skipIf(!hasTestDb)('Phase 7 — Billing, Discounts, Split Payments, Raz
       .set('Authorization', `Bearer ${mohStaffToken}`);
     expect(mohBillRes.status).toBe(404);
 
-    // Apply 10% percentage discount BEFORE bill generation, then generate bill
-    const discRes = await request(app)
+    // Outlet staff cannot apply or modify order discounts (403); Brand Admin applies 10% discount BEFORE bill generation
+    const staffDiscRes = await request(app)
       .patch(`/api/orders/${orderId}/discount`)
       .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({ discountType: 'PERCENT', discountValue: 10 });
+    expect(staffDiscRes.status).toBe(403);
+
+    const discRes = await request(app)
+      .patch(`/api/orders/${orderId}/discount`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({ discountType: 'PERCENT', discountValue: 10 });
     expect(discRes.status).toBe(200);
 
@@ -217,10 +223,10 @@ describe.skipIf(!hasTestDb)('Phase 7 — Billing, Discounts, Split Payments, Raz
     expect(generatedBill.discountAmount).toBe(74.8);
     expect(generatedBill.taxableAmount).toBe(673.2);
 
-    // Update discount to FIXED 50 while unfrozen -> recalculates persisted bill lines
+    // Update discount to FIXED 50 by Brand Admin while unfrozen -> recalculates persisted bill lines
     const fixedDiscRes = await request(app)
       .patch(`/api/orders/${orderId}/discount`)
-      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({ discountType: 'FIXED', discountValue: 50 });
     expect(fixedDiscRes.status).toBe(200);
     const updatedBill = fixedDiscRes.body.data.bill;
@@ -250,7 +256,7 @@ describe.skipIf(!hasTestDb)('Phase 7 — Billing, Discounts, Split Payments, Raz
     // Freeze enforcement: discount edit & bill regeneration now blocked with 409 BILL_FROZEN
     const frozenDiscRes = await request(app)
       .patch(`/api/orders/${orderId}/discount`)
-      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({ discountType: 'NONE', discountValue: null });
     expect(frozenDiscRes.status).toBe(409);
     expect(frozenDiscRes.body.error.code).toBe('BILL_FROZEN');

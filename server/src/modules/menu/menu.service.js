@@ -457,11 +457,33 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
       return uploaded;
     },
 
-    async deactivateItem({ actor, itemId }) {
+    async deactivateItem({ actor, itemId, permanent = false }) {
       return withTransaction(dbPool, async (client) => {
         const existing = await menuRepo.findBrandMenuItemById(client, itemId, actor.brandId);
         if (!existing) {
           throw notFound('Menu item not found.');
+        }
+
+        if (permanent) {
+          const hasHistory = await menuRepo.hasMenuItemOrderHistory(client, itemId);
+          if (!hasHistory) {
+            await menuRepo.deleteMenuItemHard(client, itemId, actor.brandId);
+            await menuRepo.writeAuditLog(client, {
+              brandId: actor.brandId,
+              actorUserId: actor.id,
+              action: 'MENU_ITEM_DELETED',
+              entityType: 'menu_item',
+              entityId: itemId,
+              metadata: { name: existing.name },
+            });
+            return {
+              id: itemId,
+              name: existing.name,
+              isActive: false,
+              deleted: true,
+              archived: false,
+            };
+          }
         }
 
         await menuRepo.updateMenuItem(client, itemId, actor.brandId, {
@@ -474,10 +496,15 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
           action: 'MENU_ITEM_DEACTIVATED',
           entityType: 'menu_item',
           entityId: itemId,
+          metadata: { name: existing.name, permanentRequested: permanent },
         });
 
         const updated = await menuRepo.findBrandMenuItemById(client, itemId, actor.brandId);
-        return mapBrandMenuItem(updated);
+        return {
+          ...mapBrandMenuItem(updated),
+          deleted: false,
+          archived: true,
+        };
       });
     },
   };

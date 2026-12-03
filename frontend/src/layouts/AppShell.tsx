@@ -18,6 +18,7 @@ interface AppShellProps {
   onNotificationSelect: (notification: FloorNotification) => void;
   onVerifyLockPin: (pin: string) => Promise<{ok: boolean; error?: string}>;
   onUpdateLockPin: (currentPin: string, newPin: string) => Promise<{ok: boolean; error?: string}>;
+  onOpenRoleSwitcher?: () => void;
   onLogout: () => void;
   children: React.ReactNode;
 }
@@ -33,6 +34,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   onNotificationSelect,
   onVerifyLockPin,
   onUpdateLockPin,
+  onOpenRoleSwitcher,
   onLogout,
   children,
 }) => {
@@ -67,6 +69,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         onNotificationSelect={onNotificationSelect}
         onLockTerminal={handleLockTerminal}
         onOpenChangePin={handleOpenChangePin}
+        onOpenRoleSwitcher={onOpenRoleSwitcher}
         onLogout={onLogout}
       />
 

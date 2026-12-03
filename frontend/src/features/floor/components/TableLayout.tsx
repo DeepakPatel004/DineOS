@@ -289,7 +289,7 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
   const handleResetZoom = () => setZoom(1);
 
   const handleTableDragStart = (tableId: string, event: React.PointerEvent<SVGGElement>) => {
-    if (!isLayoutAdminMode) return;
+    if (!isLayoutAdminMode || tableId === '__draft_create__') return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
 
     const targetTable = tables.find((t) => t.id === tableId);
@@ -499,7 +499,8 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
 
             {/* Restaurant Tables with Architectural Chairs / Booths / Stools */}
             {tables.map((table) => {
-              const isDimmed = matchingTableIds ? !matchingTableIds.has(table.id) : false;
+              const isDraftPreview = table.id === '__draft_create__';
+              const isDimmed = !isDraftPreview && matchingTableIds ? !matchingTableIds.has(table.id) : false;
               const isDraggingThis = dragPreview?.tableId === table.id;
               const effectiveTable = isDraggingThis
                 ? {...table, x: dragPreview.x, y: dragPreview.y}
@@ -508,13 +509,15 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
                 <RestaurantTable
                   key={table.id}
                   table={effectiveTable}
-                  isSelected={table.id === selectedTableId || isDraggingThis}
+                  isSelected={isDraftPreview || table.id === selectedTableId || isDraggingThis}
                   isDimmed={isDimmed}
                   nowMs={nowMs}
                   isLayoutAdminMode={isLayoutAdminMode}
                   isDragging={isDraggingThis}
                   hasCollision={Boolean(isDraggingThis && dragPreview?.collidesWith)}
-                  onSelect={(id) => onSelectTable(id)}
+                  onSelect={(id) => {
+                    if (id !== '__draft_create__') onSelectTable(id);
+                  }}
                   onDragStart={handleTableDragStart}
                   onNudgePosition={handleNudgeTable}
                 />
