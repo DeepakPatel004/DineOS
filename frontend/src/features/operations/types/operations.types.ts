@@ -67,6 +67,20 @@ export interface MenuItem {
   discountScope: DiscountScope;
   /** Independent per-outlet availability map: outletId -> boolean */
   outletAvailability: Record<string, boolean>;
+  /** Live outlet ingredient stock capability (returned by outlet menu bundle) */
+  hasRecipe?: boolean;
+  maxPreparableQty?: number | null;
+  stockStatus?: 'OK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
+  lowStockReason?: string | null;
+  recipeAvailability?: Array<{
+    ingredientId: string;
+    ingredientName: string;
+    baseUnit: BaseUnit;
+    quantityPerUnit: number;
+    availableBalance: number;
+    draftReservedQty: number;
+    lowStockThreshold: number;
+  }>;
 }
 
 export interface EffectiveItemPricing {
@@ -100,6 +114,8 @@ export interface Ingredient {
   lowStockThreshold: number;
   /** Independent per-outlet balances: outletId -> numeric quantity */
   outletBalances: Record<string, number>;
+  /** Quantity reserved in unaccepted (NEW) KOTs awaiting kitchen Prepare: outletId -> qty */
+  outletQueued?: Record<string, number>;
   /** Effective per-outlet low-stock alert threshold: outletId -> numeric threshold */
   outletThresholds?: Record<string, number>;
   /** Explicit per-outlet overrides only: outletId -> custom threshold */
@@ -162,7 +178,9 @@ export interface KitchenTicket {
   orderId: string;
   orderNumber: string;
   orderType: 'DINE_IN' | 'TAKEAWAY';
+  orderStatus?: string | null;
   tableNumber?: string;
+  floorName?: string;
   customerLabel?: string;
   status: KotStatus;
   createdAt: string;
@@ -171,6 +189,59 @@ export interface KitchenTicket {
   cancelledAt?: string;
   stockDeducted: boolean;
   lines: KotLine[];
+}
+
+export interface KitchenPantryIngredient {
+  ingredientId: string;
+  name: string;
+  baseUnit: BaseUnit;
+  balance: number;
+  promisedInNewKots: number;
+  draftReservedQty: number;
+  availableAfterQueue: number;
+  lowStockThreshold: number;
+  isOutOfStock: boolean;
+  isLowStock: boolean;
+  usedInDishes: Array<{
+    menuItemId: string;
+    name: string;
+    quantityPerUnit: number;
+  }>;
+}
+
+export interface KitchenPantryDish {
+  menuItemId: string;
+  name: string;
+  categoryName: string;
+  isOrderable: boolean;
+  maxPortionsFromBalance: number | null;
+  maxPortionsAfterQueue: number | null;
+  limitingIngredient: {
+    ingredientId: string;
+    ingredientName: string;
+    baseUnit: BaseUnit;
+    availableAfterQueue: number;
+    quantityPerUnit: number;
+  } | null;
+  isOutOfStock: boolean;
+  isLowStock: boolean;
+  components: Array<{
+    ingredientId: string;
+    ingredientName: string;
+    baseUnit: BaseUnit;
+    quantityPerUnit: number;
+    onHandBalance: number;
+    availableAfterQueue: number;
+    lowStockThreshold: number;
+  }>;
+}
+
+export interface KitchenPantrySnapshot {
+  outletId: string;
+  outletName: string;
+  outletCode: string;
+  ingredients: KitchenPantryIngredient[];
+  dishes: KitchenPantryDish[];
 }
 
 export type PaymentMethod = 'CASH' | 'UPI' | 'CARD';
@@ -209,6 +280,7 @@ export interface ManagedOrder {
   orderType: 'DINE_IN' | 'TAKEAWAY';
   tableId: string | null;
   tableNumber?: string;
+  floorName?: string;
   customerLabel?: string;
   guestCount: number;
   state: OrderState;
@@ -274,6 +346,31 @@ export interface DashboardMetrics {
     openOrders: number;
     lowStockCount: number;
   }>;
+}
+
+export interface StaffPerformanceEntry {
+  userId: string;
+  fullName: string;
+  email: string;
+  role: UserRole;
+  isActive: boolean;
+  assignedOutlets: string[];
+  ordersOpened: number;
+  ordersClosed: number;
+  activeOpenOrders: number;
+  revenueHandled: number;
+  averageTicketSize: number;
+  paymentCount: number;
+  paymentsCollected: number;
+  kotsSubmitted: number;
+  kotsStarted: number;
+  kotsCompleted: number;
+  itemsPrepared: number;
+  avgPickupMinutes: number | null;
+  avgPrepMinutes: number | null;
+  onTimeRate: number | null;
+  cancellationsCount: number;
+  cancelledQty: number;
 }
 
 export const ROLE_PERMISSIONS: Record<

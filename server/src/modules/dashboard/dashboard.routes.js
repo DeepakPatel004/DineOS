@@ -38,6 +38,7 @@ export function createDashboardRouter({ env, dbPool }) {
   router.get('/metrics', validate({ query: metricsQuerySchema }), controller.getMetrics);
   router.get('/summary', validate({ query: metricsQuerySchema }), controller.getMetrics);
   router.get('/top-items', validate({ query: topItemsQuerySchema }), controller.getTopItems);
+  router.get('/staff-performance', validate({ query: metricsQuerySchema }), controller.getStaffPerformance);
   router.get('/reconciliation', controller.getReconciliation);
 
   return router;

@@ -369,4 +369,148 @@ describe.skipIf(!hasTestDb)('Phase 4 — POS Ordering, Incremental KOT & Idempot
     expect(cancelRes.status).toBe(200);
     expect(cancelRes.body.data.status).toBe('CANCELLED');
   });
+
+  it('computes live dish maxPreparableQty and blocks concurrent overselling under enforceStockCheck', async () => {
+    // Set Mohali Mozzarella Cheese to 100g cleanly via inventory_movement (exactly 1 Margherita Pizza)
+    const { rows: [cheese] } = await pool.query("SELECT id FROM ingredient WHERE name = 'Mozzarella Cheese'");
+    const { rows: [sumRow] } = await pool.query(
+      `SELECT COALESCE(balance, 0)::numeric(14,3) AS bal FROM outlet_inventory_balance WHERE outlet_id = $1 AND ingredient_id = $2`,
+      [mohOutletId, cheese.id]
+    );
+    const diff = (100 - Number(sumRow?.bal ?? 0)).toFixed(3);
+    if (Number(diff) !== 0) {
+      const { rows: [admin] } = await pool.query("SELECT id FROM app_user WHERE email = 'admin@urbanfork.in'");
+      await pool.query(
+        `INSERT INTO inventory_movement (outlet_id, ingredient_id, movement_type, quantity_delta, reason, created_by)
+         VALUES ($1, $2, 'MANUAL_ADJUSTMENT', $3, 'Test sync 100g', $4)`,
+        [mohOutletId, cheese.id, diff, admin.id]
+      );
+    }
+
+    const menuBefore = await request(app)
+      .get(`/api/outlets/${mohOutletId}/menu`)
+      .set('Authorization', `Bearer ${mohStaffToken}`);
+    expect(menuBefore.status).toBe(200);
+    const pizzaBefore = menuBefore.body.data.items.find((i) => i.id === margheritaId);
+    expect(pizzaBefore.maxPreparableQty).toBe(1);
+    expect(pizzaBefore.stockStatus).toBe('LOW_STOCK');
+
+    // Two staff open separate takeaway drafts and both add 1 Margherita Pizza, then race Send to Kitchen with enforceStockCheck
+    const [o1, o2] = await Promise.all([
+      request(app)
+        .post(`/api/outlets/${mohOutletId}/orders`)
+        .set('Authorization', `Bearer ${mohStaffToken}`)
+        .send({ orderType: 'TAKEAWAY', customerLabel: 'Race 1', items: [{ menuItemId: margheritaId, quantity: 1 }] }),
+      request(app)
+        .post(`/api/outlets/${mohOutletId}/orders`)
+        .set('Authorization', `Bearer ${mohStaffToken}`)
+        .send({ orderType: 'TAKEAWAY', customerLabel: 'Race 2', items: [{ menuItemId: margheritaId, quantity: 1 }] }),
+    ]);
+    expect(o1.status).toBe(201);
+    expect(o2.status).toBe(201);
+
+    const [send1, send2] = await Promise.all([
+      request(app)
+        .post(`/api/orders/${o1.body.data.id}/send-to-kitchen`)
+        .set('Authorization', `Bearer ${mohStaffToken}`)
+        .set('Idempotency-Key', 'strict-race-1')
+        .send({ enforceStockCheck: true }),
+      request(app)
+        .post(`/api/orders/${o2.body.data.id}/send-to-kitchen`)
+        .set('Authorization', `Bearer ${mohStaffToken}`)
+        .set('Idempotency-Key', 'strict-race-2')
+        .send({ enforceStockCheck: true }),
+    ]);
+
+    const raceStatuses = [send1.status, send2.status].sort((a, b) => a - b);
+    expect(raceStatuses).toEqual([201, 409]);
+    const loser = send1.status === 409 ? send1 : send2;
+    expect(loser.body.error.code).toBe('INSUFFICIENT_STOCK');
+
+    // Menu immediately reflects 0 portions left / OUT_OF_STOCK after winning NEW KOT promised all 100g
+    const menuAfter = await request(app)
+      .get(`/api/outlets/${mohOutletId}/menu`)
+      .set('Authorization', `Bearer ${mohStaffToken}`);
+    const pizzaAfter = menuAfter.body.data.items.find((i) => i.id === margheritaId);
+    expect(pizzaAfter.maxPreparableQty).toBe(0);
+    expect(pizzaAfter.stockStatus).toBe('OUT_OF_STOCK');
+
+    // Draft addItem with enforceStockCheck: true blocks when queued NEW KOT already consumes remaining 100g
+    const blockedDraft = await request(app)
+      .post(`/api/outlets/${mohOutletId}/orders`)
+      .set('Authorization', `Bearer ${mohStaffToken}`)
+      .send({ orderType: 'TAKEAWAY', customerLabel: 'Blocked Draft' });
+    const blockedAdd = await request(app)
+      .post(`/api/orders/${blockedDraft.body.data.id}/items`)
+      .set('Authorization', `Bearer ${mohStaffToken}`)
+      .send({ menuItemId: margheritaId, quantity: 1, enforceStockCheck: true });
+    expect(blockedAdd.status).toBe(409);
+    expect(blockedAdd.body.error.code).toBe('INSUFFICIENT_STOCK');
+  });
+
+  it('keeps prior KOT lines and recipe snapshots immutable after dish edits and requires a fresh line for extra qty', async () => {
+    const orderRes = await request(app)
+      .post(`/api/outlets/${chdOutletId}/orders`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({
+        orderType: 'TAKEAWAY',
+        customerLabel: 'Snapshot Guard Guest',
+        items: [{ menuItemId: coffeeId, quantity: 1 }],
+      });
+    expect(orderRes.status).toBe(201);
+    const orderId = orderRes.body.data.id;
+    const line1Id = orderRes.body.data.lines[0].id;
+    expect(orderRes.body.data.lines[0].unitPriceSnapshot).toBe(150);
+
+    const kot1Res = await request(app)
+      .post(`/api/orders/${orderId}/send-to-kitchen`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .set('Idempotency-Key', 'kot-immutable-1')
+      .send({ enforceStockCheck: true });
+    expect(kot1Res.status).toBe(201);
+    const kot1Id = kot1Res.body.data.kot.id;
+
+    // Brand Admin edits coffee name, price, and recipe after KOT1 was sent
+    const { rows: [espresso] } = await pool.query("SELECT id FROM ingredient WHERE name = 'Espresso Shot'");
+    const editDish = await request(app)
+      .patch(`/api/menu/items/${coffeeId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'House Iced Cold Coffee', basePrice: 199 });
+    expect(editDish.status).toBe(200);
+
+    const editRecipe = await request(app)
+      .put(`/api/menu/items/${coffeeId}/recipe`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ components: [{ ingredientId: espresso.id, quantityPerUnit: 90 }] });
+    expect(editRecipe.status).toBe(200);
+
+    // Expanding already-submitted line directly is rejected so prior KOT price stays locked
+    const expandOld = await request(app)
+      .patch(`/api/orders/${orderId}/items/${line1Id}`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({ quantity: 2, enforceStockCheck: true });
+    expect(expandOld.status).toBe(409);
+    expect(expandOld.body.error.code).toBe('ORDER_INVALID_STATE');
+
+    // Adding a second coffee creates a fresh line at the new ₹199 price & name, leaving line1 + KOT1 snapshots untouched
+    const addNew = await request(app)
+      .post(`/api/orders/${orderId}/items`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({ menuItemId: coffeeId, quantity: 1, enforceStockCheck: true });
+    expect(addNew.status).toBe(201);
+    expect(addNew.body.data.lines).toHaveLength(2);
+    expect(addNew.body.data.lines[0].unitPriceSnapshot).toBe(150);
+    expect(addNew.body.data.lines[0].itemNameSnapshot).toBe('Iced Cold Coffee');
+    expect(addNew.body.data.lines[1].unitPriceSnapshot).toBe(199);
+    expect(addNew.body.data.lines[1].itemNameSnapshot).toBe('House Iced Cold Coffee');
+
+    const kdsTickets = await request(app)
+      .get('/api/kitchen/tickets?window=LIVE')
+      .set('Authorization', `Bearer ${chdKitchenToken}`);
+    const kot1 = kdsTickets.body.data.find((t) => t.id === kot1Id);
+    expect(kot1.lines[0].nameSnapshot).toBe('Iced Cold Coffee');
+    expect(kot1.lines[0].recipeSnapshot).toHaveLength(2);
+    const oldShot = kot1.lines[0].recipeSnapshot.find((r) => r.ingredientId === espresso.id);
+    expect(oldShot.quantityPerDish).toBe(60);
+  });
 });

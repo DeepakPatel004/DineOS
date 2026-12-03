@@ -32,6 +32,10 @@ function mapIngredient(row) {
       overrides[oid] = Number(val);
     }
   }
+  const queued = {};
+  for (const [oid, val] of Object.entries(row.outlet_queued || {})) {
+    queued[oid] = Number(val);
+  }
   return {
     id: row.id,
     brandId: row.brand_id,
@@ -40,6 +44,7 @@ function mapIngredient(row) {
     lowStockThreshold: Number(row.low_stock_threshold),
     isActive: row.is_active,
     outletBalances: balances,
+    outletQueued: queued,
     outletThresholds: thresholds,
     outletThresholdOverrides: overrides,
     createdAt: row.created_at,
@@ -58,6 +63,10 @@ function mapMovement(row) {
     baseUnit: row.base_unit,
     movementType: row.movement_type,
     quantityDelta: Number(row.quantity_delta),
+    balanceAfter:
+      row.balance_after !== null && row.balance_after !== undefined
+        ? Number(row.balance_after)
+        : undefined,
     reason: row.reason,
     kotId: row.kot_id,
     kotNumber: row.kot_number,
@@ -197,6 +206,31 @@ export function createInventoryService({ inventoryRepo, dbPool }) {
 
         const isOutletScopedThreshold =
           Boolean(input.outletId) && input.lowStockThreshold !== undefined;
+
+        if (input.isActive === false) {
+          const recipeUsage = await inventoryRepo.findIngredientRecipeUsage(client, ingredientId);
+          if (recipeUsage.length > 0) {
+            const dishSample = recipeUsage.slice(0, 3).map((d) => d.name).join(', ');
+            const suffix = recipeUsage.length > 3 ? ` (+${recipeUsage.length - 3} more)` : '';
+            throw conflict(
+              'INGREDIENT_IN_RECIPE',
+              `Remove ${existing.name} from dish recipes (${dishSample}${suffix}) before deactivating it.`
+            );
+          }
+        }
+
+        if (input.baseUnit && input.baseUnit !== existing.base_unit) {
+          const [recipeUsage, hasMovements] = await Promise.all([
+            inventoryRepo.findIngredientRecipeUsage(client, ingredientId),
+            inventoryRepo.hasIngredientMovements(client, ingredientId),
+          ]);
+          if (recipeUsage.length > 0 || hasMovements) {
+            throw conflict(
+              'INGREDIENT_IN_USE',
+              `Cannot change base unit for ${existing.name} once recipes or stock movements exist.`
+            );
+          }
+        }
 
         if (Array.isArray(input.outletThresholds) && input.outletThresholds.length > 0) {
           const validIds = await inventoryRepo.findActiveOutletsInBrand(

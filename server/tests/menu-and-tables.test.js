@@ -291,9 +291,9 @@ describe.skipIf(!hasTestDb)('Phase 3 — Menu, Dish Image Abstraction, Availabil
     expect(validMove.body.data.y).toBe(320);
   });
 
-  it('reactivates soft-deleted table numbers on recreate and reports floor on active cross-floor conflicts', async () => {
-    // Creating T06 on Main Hall fails because T06 is active on Patio
-    const crossFloorDup = await request(app)
+  it('scopes table numbers per floor and reactivates soft-deleted table numbers cleanly', async () => {
+    // Creating T06 on Main Hall SUCCEEDS even though T06 is active on Patio
+    const crossFloorSameNumber = await request(app)
       .post(`/api/outlets/${chdOutletId}/tables`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
@@ -301,15 +301,28 @@ describe.skipIf(!hasTestDb)('Phase 3 — Menu, Dish Image Abstraction, Availabil
         floorName: 'Main Hall',
         seatingCapacity: 4,
       });
-    expect(crossFloorDup.status).toBe(409);
-    expect(crossFloorDup.body.error.code).toBe('TABLE_NUMBER_EXISTS');
-    expect(crossFloorDup.body.error.message).toContain('Patio');
+    expect(crossFloorSameNumber.status).toBe(201);
+    expect(crossFloorSameNumber.body.data.tableNumber).toBe('T06');
+    expect(crossFloorSameNumber.body.data.floorName).toBe('Main Hall');
 
-    // Simulate a soft-deleted table with past order history -> re-creating it reactivates cleanly
+    // Creating duplicate T06 on Patio (same floor) returns 409
+    const sameFloorDup = await request(app)
+      .post(`/api/outlets/${chdOutletId}/tables`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        tableNumber: 'T06',
+        floorName: 'Patio',
+        seatingCapacity: 4,
+      });
+    expect(sameFloorDup.status).toBe(409);
+    expect(sameFloorDup.body.error.code).toBe('TABLE_NUMBER_EXISTS');
+    expect(sameFloorDup.body.error.message).toContain('Patio');
+
+    // Simulate a soft-deleted table on Main Hall -> recreating it on Main Hall reactivates cleanly
     const t05Res = await request(app)
       .get(`/api/outlets/${chdOutletId}/tables`)
       .set('Authorization', `Bearer ${adminToken}`);
-    const t05 = t05Res.body.data.find((t) => t.tableNumber === 'T05');
+    const t05 = t05Res.body.data.find((t) => t.tableNumber === 'T05' && t.floorName === 'Main Hall');
     expect(t05).toBeDefined();
 
     await pool.query('UPDATE dining_table SET is_active = FALSE WHERE id = $1', [t05.id]);
@@ -319,13 +332,13 @@ describe.skipIf(!hasTestDb)('Phase 3 — Menu, Dish Image Abstraction, Availabil
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
         tableNumber: 'T05',
-        floorName: 'Patio',
+        floorName: 'Main Hall',
         seatingCapacity: 6,
         shape: 'rectangle',
       });
     expect(recreateT05.status).toBe(201);
     expect(recreateT05.body.data.id).toBe(t05.id);
-    expect(recreateT05.body.data.floorName).toBe('Patio');
+    expect(recreateT05.body.data.floorName).toBe('Main Hall');
   });
 
   it('enforces per-shape capacity multiples/bounds and preserves standalone position updates', async () => {

@@ -166,5 +166,53 @@ export function createDashboardService({ dashboardRepo, dbPool }) {
         },
       };
     },
+
+    async getStaffPerformance({ actor, query = {} }) {
+      const targetOutlets = await resolveBrandTargetOutlets({
+        actor,
+        outletId: query.outletId,
+      });
+
+      const outletIds = targetOutlets.map((o) => o.id);
+      if (outletIds.length === 0) {
+        return [];
+      }
+
+      const rows = await dashboardRepo.getStaffPerformance(dbPool, {
+        brandId: actor.brandId,
+        outletIds,
+        range: query.range || 'TODAY',
+        from: query.from || null,
+        to: query.to || null,
+      });
+
+      return rows.map((r) => ({
+        userId: r.user_id,
+        fullName: r.full_name,
+        email: r.email,
+        role: r.role,
+        isActive: Boolean(r.is_active),
+        assignedOutlets: r.assigned_outlet_names || [],
+        ordersOpened: r.orders_opened,
+        ordersClosed: r.orders_closed,
+        activeOpenOrders: r.active_open_orders,
+        revenueHandled: Number(r.revenue_handled || 0),
+        averageTicketSize:
+          r.orders_closed > 0
+            ? Number((Number(r.revenue_handled || 0) / r.orders_closed).toFixed(2))
+            : 0,
+        paymentCount: r.payment_count,
+        paymentsCollected: Number(r.payments_collected || 0),
+        kotsSubmitted: r.kots_submitted,
+        kotsStarted: r.kots_started,
+        kotsCompleted: r.kots_completed,
+        itemsPrepared: r.items_prepared,
+        avgPickupMinutes: r.avg_pickup_minutes !== null ? Number(r.avg_pickup_minutes) : null,
+        avgPrepMinutes: r.avg_prep_minutes !== null ? Number(r.avg_prep_minutes) : null,
+        onTimeRate: r.on_time_rate !== null ? Number(r.on_time_rate) : null,
+        cancellationsCount: r.cancellations_count,
+        cancelledQty: r.cancelled_qty,
+      }));
+    },
   };
 }

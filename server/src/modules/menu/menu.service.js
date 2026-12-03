@@ -16,6 +16,112 @@ function mapCategory(row) {
   };
 }
 
+function enrichOutletMenuWithStock(items, stockContext) {
+  if (!stockContext) return items;
+  const ingMap = new Map();
+  for (const row of stockContext.ingredientRows || []) {
+    const balance = Number(row.balance);
+    const promised = Number(row.promised_qty);
+    const draftReserved = Number(row.draft_qty);
+    const threshold = Number(row.low_stock_threshold);
+    const availableBalance = Math.max(0, Number((balance - promised).toFixed(3)));
+    ingMap.set(row.ingredient_id, {
+      ingredientId: row.ingredient_id,
+      ingredientName: row.ingredient_name,
+      baseUnit: row.base_unit,
+      balance,
+      promisedInNewKots: promised,
+      availableBalance,
+      draftReservedQty: draftReserved,
+      lowStockThreshold: threshold,
+    });
+  }
+
+  const recipesByItem = new Map();
+  for (const r of stockContext.recipeRows || []) {
+    if (!recipesByItem.has(r.menu_item_id)) {
+      recipesByItem.set(r.menu_item_id, []);
+    }
+    recipesByItem.get(r.menu_item_id).push({
+      ingredientId: r.ingredient_id,
+      quantityPerUnit: Number(r.quantity_per_unit),
+    });
+  }
+
+  return items.map((item) => {
+    const comps = recipesByItem.get(item.id) || [];
+    if (comps.length === 0) {
+      return {
+        ...item,
+        hasRecipe: false,
+        maxPreparableQty: null,
+        stockStatus: 'OK',
+        lowStockReason: null,
+        recipeAvailability: [],
+      };
+    }
+
+    let minPortions = Infinity;
+    let lowestIngName = null;
+    let lowestIngAvail = 0;
+    let lowestIngUnit = '';
+    let hasLowWarning = false;
+    const recipeAvailability = [];
+
+    for (const c of comps) {
+      const ing = ingMap.get(c.ingredientId);
+      if (!ing) continue;
+      const portions = c.quantityPerUnit > 0 ? Math.floor(ing.availableBalance / c.quantityPerUnit) : 0;
+      if (portions < minPortions) {
+        minPortions = portions;
+        lowestIngName = ing.ingredientName;
+        lowestIngAvail = ing.availableBalance;
+        lowestIngUnit = ing.baseUnit;
+      }
+      if (
+        ing.availableBalance <= ing.lowStockThreshold ||
+        ing.availableBalance - c.quantityPerUnit <= ing.lowStockThreshold ||
+        portions <= 3
+      ) {
+        hasLowWarning = true;
+      }
+      recipeAvailability.push({
+        ingredientId: ing.ingredientId,
+        ingredientName: ing.ingredientName,
+        baseUnit: ing.baseUnit,
+        quantityPerUnit: c.quantityPerUnit,
+        availableBalance: ing.availableBalance,
+        draftReservedQty: ing.draftReservedQty,
+        lowStockThreshold: ing.lowStockThreshold,
+      });
+    }
+
+    const maxPreparableQty = Number.isFinite(minPortions) ? Math.max(0, minPortions) : null;
+    const stockStatus =
+      maxPreparableQty !== null && maxPreparableQty <= 0
+        ? 'OUT_OF_STOCK'
+        : hasLowWarning
+          ? 'LOW_STOCK'
+          : 'OK';
+
+    const lowStockReason =
+      stockStatus === 'OUT_OF_STOCK' && lowestIngName
+        ? `Out of ${lowestIngName} (${lowestIngAvail} ${lowestIngUnit} left)`
+        : stockStatus === 'LOW_STOCK' && lowestIngName
+          ? `Low ${lowestIngName} (${lowestIngAvail} ${lowestIngUnit} left)`
+          : null;
+
+    return {
+      ...item,
+      hasRecipe: recipeAvailability.length > 0,
+      maxPreparableQty,
+      stockStatus,
+      lowStockReason,
+      recipeAvailability,
+    };
+  });
+}
+
 function mapOutletMenuItem(row) {
   const pricing = resolveEffectiveMenuPricing({
     basePrice: row.base_price,
@@ -227,7 +333,7 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
       if (!actor.accessibleOutletIds.includes(outletId)) {
         throw notFound('Outlet not found.');
       }
-      const [categories, items] = await Promise.all([
+      const [categories, items, stockContext] = await Promise.all([
         menuRepo.listCategories(actor.brandId, { includeInactive: false }),
         menuRepo.listOutletMenuItems({
           outletId,
@@ -235,12 +341,15 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
           onlyOrderable,
           includeInactive: false,
         }),
+        menuRepo.getOutletDishStockContext(outletId, actor.brandId),
       ]);
+
+      const mappedItems = enrichOutletMenuWithStock(items.map(mapOutletMenuItem), stockContext);
 
       return {
         outletId,
         categories: categories.map(mapCategory),
-        items: items.map(mapOutletMenuItem),
+        items: mappedItems,
       };
     },
 

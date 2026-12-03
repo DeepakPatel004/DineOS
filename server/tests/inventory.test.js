@@ -342,4 +342,84 @@ describe.skipIf(!hasTestDb)('Phase 6 — Inventory Ledger, Low-Stock & Recipes A
     expect(clearMoh.body.data.outletThresholds[mohOutletId]).toBe(300);
     expect(clearMoh.body.data.outletThresholds[chdOutletId]).toBe(900);
   });
+
+  it('tracks running ledger balanceAfter accurately and guards ingredient deactivation or baseUnit change when in use', async () => {
+    // Filtered ledger query must preserve true running balanceAfter across movements
+    const fullLedger = await request(app)
+      .get(`/api/inventory/ledger?outletId=${chdOutletId}&ingredientId=${cheeseId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(fullLedger.status).toBe(200);
+    expect(fullLedger.body.data.length).toBeGreaterThanOrEqual(2);
+    expect(fullLedger.body.data[0].balanceAfter).toBe(750);
+
+    const kotOnlyLedger = await request(app)
+      .get(`/api/inventory/ledger?outletId=${chdOutletId}&ingredientId=${cheeseId}&movementType=KOT_CONSUMPTION`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(kotOnlyLedger.status).toBe(200);
+    expect(kotOnlyLedger.body.data[0].balanceAfter).toBe(750);
+
+    // Block deactivating an ingredient referenced by an active dish recipe
+    const deactivateUsed = await request(app)
+      .patch(`/api/inventory/ingredients/${cheeseId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isActive: false });
+    expect(deactivateUsed.status).toBe(409);
+    expect(deactivateUsed.body.error.code).toBe('INGREDIENT_IN_RECIPE');
+
+    // Block changing baseUnit when ingredient has recipe or movement history
+    const changeUsedUnit = await request(app)
+      .patch(`/api/inventory/ingredients/${cheeseId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ baseUnit: 'piece' });
+    expect(changeUsedUnit.status).toBe(409);
+    expect(changeUsedUnit.body.error.code).toBe('INGREDIENT_IN_USE');
+
+    // Unused ingredient without movements or recipes can still change baseUnit and deactivate
+    const unusedCreate = await request(app)
+      .post('/api/inventory/ingredients')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Fresh Mint Leaves', baseUnit: 'g', lowStockThreshold: 20, openingBalances: [] });
+    expect(unusedCreate.status).toBe(201);
+    const unusedId = unusedCreate.body.data.id;
+
+    const unitChange = await request(app)
+      .patch(`/api/inventory/ingredients/${unusedId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ baseUnit: 'piece', isActive: false });
+    expect(unitChange.status).toBe(200);
+    expect(unitChange.body.data.baseUnit).toBe('piece');
+    expect(unitChange.body.data.isActive).toBe(false);
+  });
+
+  it('reports outletQueued from NEW KOTs in inventory ingredients for Admin & Kitchen consistency', async () => {
+    const orderRes = await request(app)
+      .post(`/api/outlets/${chdOutletId}/orders`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({
+        orderType: 'TAKEAWAY',
+        customerLabel: 'Queue Check Guest',
+        items: [{ menuItemId: margheritaId, quantity: 1 }],
+      });
+    expect(orderRes.status).toBe(201);
+
+    const beforeIngs = await request(app)
+      .get('/api/inventory/ingredients')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const beforeCheese = beforeIngs.body.data.find((i) => i.id === cheeseId);
+    const queuedBefore = Number(beforeCheese.outletQueued?.[chdOutletId] ?? 0);
+
+    const sendRes = await request(app)
+      .post(`/api/orders/${orderRes.body.data.id}/send-to-kitchen`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .set('Idempotency-Key', 'inv-queue-sync-1')
+      .send({ enforceStockCheck: true });
+    expect(sendRes.status).toBe(201);
+
+    const afterIngs = await request(app)
+      .get('/api/inventory/ingredients')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const afterCheese = afterIngs.body.data.find((i) => i.id === cheeseId);
+    // Test #3 above updated Margherita Pizza recipe in-place to 150g Mozzarella Cheese per portion
+    expect(Number(afterCheese.outletQueued?.[chdOutletId] ?? 0)).toBe(queuedBefore + 150);
+  });
 });

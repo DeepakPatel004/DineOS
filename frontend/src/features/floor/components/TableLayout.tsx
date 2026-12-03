@@ -462,6 +462,8 @@ export const TableLayout: React.FC<TableLayoutProps> = ({
             onPointerUp={finishDragSession}
             onPointerCancel={finishDragSession}
             className={`block select-none rounded-2xl border border-[#DDE1E8] bg-white shadow-xs ${
+              isLayoutAdminMode ? 'touch-none' : ''
+            } ${
               renderedWidth && renderedHeight ? 'h-full w-full' : 'h-auto w-full'
             }`}
             role="img"

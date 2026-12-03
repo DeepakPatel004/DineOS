@@ -1,6 +1,6 @@
 export function createKitchenRepo(dbPool) {
   return {
-    async listTickets(db, { outletIds, status, includeCancelled = true }) {
+    async listTickets(db, { outletIds, status, includeCancelled = true, window = null }) {
       const params = [outletIds];
       const filters = ['k.outlet_id = ANY($1::uuid[])'];
 
@@ -9,6 +9,24 @@ export function createKitchenRepo(dbPool) {
         filters.push(`k.status = $${params.length}`);
       } else if (!includeCancelled) {
         filters.push(`k.status <> 'CANCELLED'`);
+      }
+
+      if (window === 'LIVE') {
+        filters.push(
+          `(k.status IN ('NEW', 'PREPARING') OR (k.status = 'READY' AND o.status <> 'CLOSED'))`
+        );
+      } else if (window === 'TODAY') {
+        filters.push(
+          `(k.status IN ('NEW', 'PREPARING') OR k.created_at >= (DATE_TRUNC('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))`
+        );
+      } else if (window === 'LAST_7_DAYS') {
+        filters.push(
+          `k.created_at >= (DATE_TRUNC('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' - INTERVAL '6 days')`
+        );
+      } else if (window === 'LAST_30_DAYS') {
+        filters.push(
+          `k.created_at >= (DATE_TRUNC('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' - INTERVAL '29 days')`
+        );
       }
 
       const { rows } = await db.query(
@@ -21,7 +39,9 @@ export function createKitchenRepo(dbPool) {
            k.order_id,
            o.order_number,
            o.order_type,
+           o.status AS order_status,
            dt.table_number,
+           dt.floor_name,
            o.customer_label,
            k.status,
            k.stock_posted_at,
@@ -81,6 +101,7 @@ export function createKitchenRepo(dbPool) {
            o.order_number,
            o.order_type,
            dt.table_number,
+           dt.floor_name,
            o.customer_label,
            k.status,
            k.stock_posted_at,
@@ -273,6 +294,87 @@ export function createKitchenRepo(dbPool) {
         `UPDATE orders SET status = 'READY_FOR_BILLING' WHERE id = $1`,
         [orderId]
       );
+    },
+
+    async getOutletPantrySnapshot(db, outletId) {
+      const { rows: [outlet] } = await db.query(
+        `SELECT id, brand_id, name, code FROM outlet WHERE id = $1`,
+        [outletId]
+      );
+      if (!outlet) return null;
+
+      const [ingResult, dishResult] = await Promise.all([
+        db.query(
+          `WITH promised AS (
+             SELECT
+               krs.ingredient_id,
+               COALESCE(SUM((kl.quantity - kl.cancelled_quantity) * krs.quantity_per_unit), 0)::numeric(14, 3) AS promised_qty
+             FROM kot k
+             JOIN kot_line kl ON kl.kot_id = k.id
+             JOIN kot_recipe_snapshot krs ON krs.kot_line_id = kl.id
+             WHERE k.outlet_id = $1
+               AND k.status = 'NEW'
+               AND (kl.quantity - kl.cancelled_quantity) > 0
+             GROUP BY krs.ingredient_id
+           ),
+           drafts AS (
+             SELECT
+               rc.ingredient_id,
+               COALESCE(SUM((ol.quantity - ol.submitted_quantity) * rc.quantity_per_unit), 0)::numeric(14, 3) AS draft_qty
+             FROM orders o
+             JOIN order_line ol ON ol.order_id = o.id
+             JOIN recipe_component rc ON rc.menu_item_id = ol.menu_item_id
+             WHERE o.outlet_id = $1
+               AND o.status IN ('DRAFT', 'ACTIVE', 'READY_FOR_BILLING')
+               AND (ol.quantity - ol.submitted_quantity) > 0
+             GROUP BY rc.ingredient_id
+           )
+           SELECT
+             i.id AS ingredient_id,
+             i.name AS ingredient_name,
+             i.base_unit,
+             COALESCE(oib.balance, 0)::numeric(14, 3) AS balance,
+             COALESCE(oib.low_stock_threshold, i.low_stock_threshold)::numeric(14, 3) AS low_stock_threshold,
+             COALESCE(p.promised_qty, 0)::numeric(14, 3) AS promised_in_new_kots,
+             COALESCE(d.draft_qty, 0)::numeric(14, 3) AS draft_reserved_qty,
+             oib.updated_at
+           FROM ingredient i
+           LEFT JOIN outlet_inventory_balance oib
+             ON oib.outlet_id = $1 AND oib.ingredient_id = i.id
+           LEFT JOIN promised p ON p.ingredient_id = i.id
+           LEFT JOIN drafts d ON d.ingredient_id = i.id
+           WHERE i.brand_id = $2 AND i.is_active = TRUE
+           ORDER BY i.name ASC`,
+          [outletId, outlet.brand_id]
+        ),
+        db.query(
+          `SELECT
+             vm.menu_item_id,
+             vm.name AS dish_name,
+             vm.category_name,
+             vm.category_display_order,
+             vm.is_orderable,
+             vm.outlet_available,
+             rc.ingredient_id,
+             i.name AS ingredient_name,
+             i.base_unit,
+             rc.quantity_per_unit
+           FROM v_outlet_menu vm
+           LEFT JOIN recipe_component rc ON rc.menu_item_id = vm.menu_item_id
+           LEFT JOIN ingredient i ON i.id = rc.ingredient_id AND i.is_active = TRUE
+           WHERE vm.outlet_id = $1
+             AND vm.item_active = TRUE
+             AND vm.category_active = TRUE
+           ORDER BY vm.category_display_order ASC, vm.name ASC, i.name ASC`,
+          [outletId]
+        ),
+      ]);
+
+      return {
+        outlet,
+        ingredientRows: ingResult.rows,
+        dishRows: dishResult.rows,
+      };
     },
   };
 }

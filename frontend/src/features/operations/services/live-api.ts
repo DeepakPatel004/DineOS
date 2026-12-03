@@ -12,6 +12,7 @@ import type {
   FloorZone,
   Ingredient,
   InventoryMovement,
+  KitchenPantrySnapshot,
   KitchenTicket,
   ManagedOrder,
   MenuCategory,
@@ -21,6 +22,7 @@ import type {
   PaymentMethod,
   PaymentRecord,
   RecipeComponent,
+  StaffPerformanceEntry,
   StaffUser,
   TableShape,
   TakeawayOrderResult,
@@ -184,6 +186,7 @@ export function mapApiOrder(raw: any, payments: PaymentRecord[] = []): ManagedOr
     orderType: raw.orderType,
     tableId: raw.tableId ?? null,
     tableNumber: raw.tableNumber ?? undefined,
+    floorName: raw.floorName ?? undefined,
     customerLabel: raw.customerLabel ?? undefined,
     guestCount: raw.guestCount ?? 1,
     state: raw.state ?? raw.status,
@@ -264,6 +267,12 @@ export function mapApiMenuItem(raw: any): MenuItem {
     discountPercent: Number(raw.discountPercent ?? 0),
     discountScope: raw.discountScope ?? 'ALL',
     outletAvailability: raw.outletAvailability ?? (raw.outletId ? {[raw.outletId]: Boolean(raw.outletAvailable)} : {}),
+    hasRecipe: raw.hasRecipe,
+    maxPreparableQty:
+      raw.maxPreparableQty !== undefined ? (raw.maxPreparableQty === null ? null : Number(raw.maxPreparableQty)) : undefined,
+    stockStatus: raw.stockStatus,
+    lowStockReason: raw.lowStockReason ?? null,
+    recipeAvailability: Array.isArray(raw.recipeAvailability) ? raw.recipeAvailability : undefined,
   };
 }
 
@@ -700,9 +709,14 @@ export const liveApi = {
     return apiClient.delete(`/api/users/${userId}`);
   },
 
-  async listAuditLogs(params?: {outletId?: string; limit?: number}): Promise<AuditLogEntry[]> {
+  async listAuditLogs(params?: {
+    outletId?: string;
+    range?: 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'ALL';
+    limit?: number;
+  }): Promise<AuditLogEntry[]> {
     const qs = new URLSearchParams();
     if (params?.outletId && params.outletId !== 'ALL') qs.set('outletId', params.outletId);
+    if (params?.range && params.range !== 'ALL') qs.set('range', params.range);
     qs.set('limit', String(params?.limit ?? 100));
     const rows = await apiClient.get<any[]>(`/api/audit-logs?${qs.toString()}`);
     return rows.map(mapApiAuditLog);
@@ -862,6 +876,7 @@ export const liveApi = {
       baseUnit: r.baseUnit as BaseUnit,
       lowStockThreshold: Number(r.lowStockThreshold),
       outletBalances: r.outletBalances ?? {},
+      outletQueued: r.outletQueued ?? {},
       outletThresholds: r.outletThresholds ?? {},
       outletThresholdOverrides: r.outletThresholdOverrides ?? {},
     }));
@@ -880,6 +895,7 @@ export const liveApi = {
       baseUnit: r.baseUnit as BaseUnit,
       lowStockThreshold: Number(r.lowStockThreshold),
       outletBalances: r.outletBalances ?? {},
+      outletQueued: r.outletQueued ?? {},
       outletThresholds: r.outletThresholds ?? {},
       outletThresholdOverrides: r.outletThresholdOverrides ?? {},
     };
@@ -904,6 +920,7 @@ export const liveApi = {
       baseUnit: r.baseUnit as BaseUnit,
       lowStockThreshold: Number(r.lowStockThreshold),
       outletBalances: r.outletBalances ?? {},
+      outletQueued: r.outletQueued ?? {},
       outletThresholds: r.outletThresholds ?? {},
       outletThresholdOverrides: r.outletThresholdOverrides ?? {},
     };
@@ -931,6 +948,10 @@ export const liveApi = {
       baseUnit: m.baseUnit as BaseUnit,
       movementType: m.movementType,
       delta: Number(m.quantityDelta),
+      balanceAfter:
+        m.balanceAfter !== null && m.balanceAfter !== undefined
+          ? Number(m.balanceAfter)
+          : undefined,
       reason: m.reason,
       referenceCode: m.kotNumber ?? undefined,
       createdAt: m.createdAt,
@@ -1031,18 +1052,24 @@ export const liveApi = {
 
   async addOrderItem(
     orderId: string,
-    input: {menuItemId: string; quantity: number; notes?: string},
+    input: {menuItemId: string; quantity: number; notes?: string; enforceStockCheck?: boolean},
   ): Promise<ManagedOrder> {
-    const raw = await apiClient.post<any>(`/api/orders/${orderId}/items`, input);
+    const raw = await apiClient.post<any>(`/api/orders/${orderId}/items`, {
+      ...input,
+      enforceStockCheck: input.enforceStockCheck ?? true,
+    });
     return mapApiOrder(raw);
   },
 
   async updateOrderItem(
     orderId: string,
     lineId: string,
-    input: {quantity?: number; notes?: string},
+    input: {quantity?: number; notes?: string; enforceStockCheck?: boolean},
   ): Promise<ManagedOrder> {
-    const raw = await apiClient.patch<any>(`/api/orders/${orderId}/items/${lineId}`, input);
+    const raw = await apiClient.patch<any>(`/api/orders/${orderId}/items/${lineId}`, {
+      ...input,
+      enforceStockCheck: input.enforceStockCheck ?? (input.quantity !== undefined ? true : undefined),
+    });
     return mapApiOrder(raw);
   },
 
@@ -1056,10 +1083,13 @@ export const liveApi = {
     return mapApiOrder(raw);
   },
 
-  async sendToKitchen(orderId: string): Promise<{kot: any; order: ManagedOrder; stockWarnings: any[]}> {
+  async sendToKitchen(
+    orderId: string,
+    options?: {enforceStockCheck?: boolean},
+  ): Promise<{kot: any; order: ManagedOrder; stockWarnings: any[]}> {
     const res = await apiClient.post<{kot: any; order: any; stockWarnings: any[]}>(
       `/api/orders/${orderId}/send-to-kitchen`,
-      {},
+      {enforceStockCheck: options?.enforceStockCheck ?? true},
       {idempotencyKey: generateIdempotencyKey('kot')},
     );
     return {
@@ -1140,8 +1170,14 @@ export const liveApi = {
   },
 
   // --- KITCHEN DISPLAY ---
-  async listKitchenTickets(outletId: string): Promise<KitchenTicket[]> {
-    const rows = await apiClient.get<any[]>(`/api/outlets/${outletId}/kitchen/tickets`);
+  async listKitchenTickets(
+    outletId: string,
+    options?: {window?: 'LIVE' | 'TODAY' | 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'ALL'},
+  ): Promise<KitchenTicket[]> {
+    const qs = new URLSearchParams();
+    if (options?.window) qs.set('window', options.window);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const rows = await apiClient.get<any[]>(`/api/outlets/${outletId}/kitchen/tickets${suffix}`);
     return rows.map((t) => ({
       id: t.id,
       kotNumber: t.kotNumber,
@@ -1149,7 +1185,9 @@ export const liveApi = {
       orderId: t.orderId,
       orderNumber: t.orderNumber,
       orderType: t.orderType,
+      orderStatus: t.orderStatus ?? null,
       tableNumber: t.tableNumber ?? undefined,
+      floorName: t.floorName ?? undefined,
       customerLabel: t.customerLabel ?? undefined,
       status: t.status,
       createdAt: t.createdAt,
@@ -1170,6 +1208,10 @@ export const liveApi = {
     }));
   },
 
+  async getKitchenPantry(outletId: string): Promise<KitchenPantrySnapshot> {
+    return apiClient.get<KitchenPantrySnapshot>(`/api/outlets/${outletId}/kitchen/pantry`);
+  },
+
   async updateKitchenTicketStatus(ticketId: string, status: 'PREPARING' | 'READY'): Promise<KitchenTicket> {
     const t = await apiClient.patch<any>(`/api/kitchen/tickets/${ticketId}/status`, {status});
     return {
@@ -1180,6 +1222,7 @@ export const liveApi = {
       orderNumber: t.orderNumber,
       orderType: t.orderType,
       tableNumber: t.tableNumber ?? undefined,
+      floorName: t.floorName ?? undefined,
       customerLabel: t.customerLabel ?? undefined,
       status: t.status,
       createdAt: t.createdAt,
@@ -1201,6 +1244,20 @@ export const liveApi = {
       range: range || 'TODAY',
     });
     return apiClient.get<DashboardMetrics>(`/api/dashboard/metrics?${qs.toString()}`);
+  },
+
+  async getStaffPerformance(
+    outletId: 'ALL' | string,
+    range: 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'ALL',
+  ): Promise<StaffPerformanceEntry[]> {
+    const qs = new URLSearchParams({
+      outletId: outletId || 'ALL',
+      range: range || 'TODAY',
+    });
+    const res = await apiClient.get<{staff: StaffPerformanceEntry[]}>(
+      `/api/dashboard/staff-performance?${qs.toString()}`,
+    );
+    return res.staff ?? [];
   },
 
   // --- NOTIFICATIONS DERIVED LIVE ---

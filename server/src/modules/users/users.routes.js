@@ -39,6 +39,7 @@ const updateUserSchema = z
 const auditQuerySchema = z.object({
   outletId: z.string().uuid().optional(),
   action: z.string().trim().min(1).optional(),
+  range: z.enum(['TODAY', 'YESTERDAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL']).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 

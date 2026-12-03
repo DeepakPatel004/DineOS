@@ -1,5 +1,6 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
+import {AnimatePresence, motion} from 'motion/react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -125,8 +126,8 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     queryKey: ['outlet-menu', outletId],
     queryFn: () => liveApi.listOutletMenuBundle(outletId),
     enabled: Boolean(outletId),
-    staleTime: 15_000,
-    refetchInterval: 15_000,
+    staleTime: 6_000,
+    refetchInterval: 8_000,
   });
 
   const activeOrderDetailReady = Boolean(
@@ -202,8 +203,72 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   const hasUnreadyKots = orderKots.some((k) => k.status === 'NEW' || k.status === 'PREPARING');
 
   const refreshOrderQueries = async () => {
-    await Promise.all([ordersQuery.refetch(), orderDetailQuery.refetch()]);
+    await Promise.all([ordersQuery.refetch(), orderDetailQuery.refetch(), menuBundleQuery.refetch()]);
     onMutated();
+  };
+
+  const draftStockStatus = useMemo(() => {
+    const empty = {
+      draftNeedByIngId: new Map<string, number>(),
+      shortages: [] as Array<{ingredientName: string; baseUnit: string; needed: number; available: number}>,
+      itemById: new Map(allBundleItems.map((i) => [i.id, i])),
+    };
+    if (!activeOrder) return empty;
+
+    const ingMetaMap = new Map<
+      string,
+      {name: string; unit: string; available: number; needed: number}
+    >();
+
+    for (const line of activeOrder.lines) {
+      const unsub = Math.max(0, line.quantity - line.submittedQuantity);
+      if (unsub <= 0) continue;
+      const item = empty.itemById.get(line.itemId);
+      for (const comp of item?.recipeAvailability ?? []) {
+        const addQty = comp.quantityPerUnit * unsub;
+        const prev = ingMetaMap.get(comp.ingredientId);
+        if (prev) {
+          prev.needed += addQty;
+        } else {
+          ingMetaMap.set(comp.ingredientId, {
+            name: comp.ingredientName,
+            unit: comp.baseUnit,
+            available: comp.availableBalance,
+            needed: addQty,
+          });
+        }
+      }
+    }
+
+    const draftNeedByIngId = new Map<string, number>();
+    const shortages: Array<{ingredientName: string; baseUnit: string; needed: number; available: number}> = [];
+    for (const [ingId, meta] of ingMetaMap.entries()) {
+      draftNeedByIngId.set(ingId, meta.needed);
+      if (meta.needed - 0.0001 > meta.available) {
+        shortages.push({
+          ingredientName: meta.name,
+          baseUnit: meta.unit,
+          needed: Number(meta.needed.toFixed(3)),
+          available: Number(meta.available.toFixed(3)),
+        });
+      }
+    }
+
+    return {draftNeedByIngId, shortages, itemById: empty.itemById};
+  }, [activeOrder, allBundleItems]);
+
+  const getRemainingPortionsAfterCart = (item: (typeof allBundleItems)[number]): number | null => {
+    if (!item.hasRecipe || !item.recipeAvailability || item.recipeAvailability.length === 0) {
+      return item.maxPreparableQty ?? null;
+    }
+    let minPortions = Infinity;
+    for (const comp of item.recipeAvailability) {
+      const usedInCart = draftStockStatus.draftNeedByIngId.get(comp.ingredientId) ?? 0;
+      const remainingIng = Math.max(0, comp.availableBalance - usedInCart);
+      const portions = comp.quantityPerUnit > 0 ? Math.floor(remainingIng / comp.quantityPerUnit) : 0;
+      if (portions < minPortions) minPortions = portions;
+    }
+    return Number.isFinite(minPortions) ? Math.max(0, minPortions) : null;
   };
 
   const handleAddItem = async (itemId: string) => {
@@ -214,6 +279,18 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         tone: 'warning',
       });
       return;
+    }
+    const targetItem = draftStockStatus.itemById.get(itemId);
+    if (targetItem) {
+      const remainingAfterCart = getRemainingPortionsAfterCart(targetItem);
+      if (remainingAfterCart !== null && remainingAfterCart <= 0) {
+        onNotify({
+          title: `Insufficient stock for ${targetItem.name}`,
+          description: targetItem.lowStockReason || 'Ingredients are exhausted or already in this cart.',
+          tone: 'error',
+        });
+        return;
+      }
     }
     try {
       await liveApi.addOrderItem(activeOrder.id, {menuItemId: itemId, quantity: 1});
@@ -232,13 +309,31 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     if (!activeOrder || pendingLineIds[lineId]) return;
     const line = activeOrder.lines.find((l) => l.id === lineId);
     if (!line) return;
+    if (delta > 0) {
+      const targetItem = draftStockStatus.itemById.get(line.itemId);
+      const remainingAfterCart = targetItem ? getRemainingPortionsAfterCart(targetItem) : null;
+      if (remainingAfterCart !== null && remainingAfterCart < delta) {
+        onNotify({
+          title: `Max available portions reached`,
+          description: targetItem?.lowStockReason || 'Not enough free ingredient stock to add more.',
+          tone: 'error',
+        });
+        return;
+      }
+    }
     const nextQty = line.quantity + delta;
 
     setPendingLineIds((prev) => ({...prev, [lineId]: true}));
     try {
       if (nextQty <= 0 && line.submittedQuantity === 0) {
         await liveApi.deleteOrderItem(activeOrder.id, lineId);
-      } else if (nextQty >= line.submittedQuantity) {
+      } else if (line.submittedQuantity > 0 && delta > 0) {
+        await liveApi.addOrderItem(activeOrder.id, {
+          menuItemId: line.itemId,
+          quantity: delta,
+          notes: line.notes ?? '',
+        });
+      } else if (nextQty >= line.submittedQuantity && line.submittedQuantity === 0) {
         await liveApi.updateOrderItem(activeOrder.id, lineId, {quantity: nextQty});
       } else {
         onNotify({
@@ -307,18 +402,30 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     try {
       const {kot, stockWarnings} = await liveApi.sendToKitchen(activeOrder.id);
       await refreshOrderQueries();
+      const warningPreview =
+        stockWarnings.length > 0
+          ? stockWarnings
+              .slice(0, 2)
+              .map((w: any) =>
+                w.severity === 'INSUFFICIENT_FOR_PREPARING'
+                  ? `${w.ingredientName} short (need ${w.needed} ${w.baseUnit}, avail ${w.available})`
+                  : `${w.ingredientName} low (${w.available} ${w.baseUnit} avail)`,
+              )
+              .join(' · ') + (stockWarnings.length > 2 ? ` (+${stockWarnings.length - 2} more)` : '')
+          : '';
       onNotify({
         title: `${kot.kotNumber} sent to Kitchen`,
         description:
           stockWarnings.length > 0
-            ? `${kot.lines.length} item(s) sent · Warning: ${stockWarnings.length} ingredient(s) low/short.`
+            ? `Sent to kitchen · Stock alert: ${warningPreview}`
             : `${kot.lines.length} item${kot.lines.length === 1 ? '' : 's'} sent to ${outletName} kitchen.`,
         tone: stockWarnings.length > 0 ? 'warning' : 'success',
       });
     } catch (err) {
+      await Promise.all([menuBundleQuery.refetch(), orderDetailQuery.refetch(), ordersQuery.refetch()]);
       onNotify({
-        title: 'Could not send to kitchen',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        title: 'Blocked — Insufficient ingredient stock',
+        description: err instanceof Error ? err.message : 'Please adjust draft items and try again.',
         tone: 'error',
       });
     } finally {
@@ -651,9 +758,9 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white md:flex-row">
-      {/* PANE 1: Active Orders (Horizontal strip on portrait, compact ticket rail on landscape tablet) */}
-      <section className="flex w-full shrink-0 flex-col border-b border-[#E5E7EB] bg-[#F5F6F8]/60 md:h-full md:w-[164px] md:border-b-0 md:border-r lg:w-[192px] xl:w-[216px]">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white lg:flex-row">
+      {/* PANE 1: Active Orders (Horizontal strip on portrait tablet/mobile, ticket rail on landscape tablet/desktop) */}
+      <section className="flex w-full shrink-0 flex-col border-b border-[#E5E7EB] bg-[#F5F6F8]/60 lg:h-full lg:w-[192px] lg:border-b-0 lg:border-r xl:w-[216px]">
         <div className="flex items-center justify-between gap-2 border-b border-[#E5E7EB] bg-white px-3 py-2">
           <div className="flex items-baseline gap-1.5">
             <h1 className="font-[family-name:var(--font-display)] text-sm font-bold text-[#202124]">
@@ -668,21 +775,21 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
             disabled={isCreatingTakeaway}
             onClick={handleQuickTakeaway}
             title="New takeaway order"
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#E85D35] px-3 text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.97] disabled:opacity-50 md:w-10 md:justify-center md:px-0"
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#E85D35] px-3 text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.97] disabled:opacity-50 lg:w-10 lg:justify-center lg:px-0"
           >
             <ShoppingBag className="h-4 w-4" />
-            <span className="md:hidden">Takeaway</span>
+            <span className="lg:hidden">Takeaway</span>
           </button>
         </div>
 
-        <div className="flex flex-row gap-2 overflow-x-auto p-2 md:min-h-0 md:flex-1 md:flex-col md:space-y-1.5 md:gap-0 md:overflow-x-hidden md:overflow-y-auto dine-scroll">
+        <div className="flex flex-row gap-2 overflow-x-auto p-2 lg:min-h-0 lg:flex-1 lg:flex-col lg:gap-0 lg:space-y-1.5 lg:overflow-x-hidden lg:overflow-y-auto dine-scroll">
           {openOrders.length === 0 ? (
             <div className="w-full rounded-xl border border-dashed border-[#D1D5DB] bg-white p-3 text-center">
               <p className="text-xs font-medium text-[#202124]">No open orders</p>
               <button
                 type="button"
                 onClick={onReturnToFloor}
-                className="mt-2.5 min-h-[40px] rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#202124] hover:bg-[#F5F6F8] md:w-full"
+                className="mt-2.5 min-h-[40px] rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#202124] hover:bg-[#F5F6F8] lg:w-full"
               >
                 Open Floor
               </button>
@@ -703,7 +810,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                   key={ord.id}
                   type="button"
                   onClick={() => setSelectedOrderId(ord.id)}
-                  className={`min-w-[152px] shrink-0 rounded-xl border p-2.5 text-left transition-all active:scale-[0.98] md:min-w-0 md:w-full ${
+                  className={`min-w-[152px] shrink-0 rounded-xl border p-2.5 text-left transition-all active:scale-[0.98] lg:min-w-0 lg:w-full ${
                     isSelected
                       ? 'border-[#E85D35] bg-white shadow-xs ring-1 ring-[#E85D35]/30'
                       : 'border-[#E5E7EB] bg-white/85 hover:bg-white'
@@ -711,7 +818,9 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="truncate font-[family-name:var(--font-display)] text-sm font-bold text-[#202124]">
-                      {ord.tableNumber ? `Table ${ord.tableNumber}` : 'Takeaway'}
+                      {ord.tableNumber
+                        ? `Table ${ord.tableNumber}${ord.floorName ? ` · ${ord.floorName}` : ''}`
+                        : 'Takeaway'}
                     </span>
                     <span
                       className={`shrink-0 text-[11px] font-semibold ${
@@ -785,8 +894,18 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
               value={menuSearch}
               onChange={(e) => setMenuSearch(e.target.value)}
               placeholder="Search dishes..."
-              className="h-11 w-full rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] pl-9 pr-3 text-sm text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:bg-white focus:outline-none"
+              className="h-11 w-full rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] pl-9 pr-9 text-sm text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:bg-white focus:outline-none"
             />
+            {menuSearch && (
+              <button
+                type="button"
+                onClick={() => setMenuSearch('')}
+                aria-label="Clear dish search"
+                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[#737780] hover:bg-[#ECEEF2] hover:text-[#202124]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           {/* Touch-Sized Category Strip */}
@@ -839,24 +958,36 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3 xl:grid-cols-4">
             {menuItems.map((item) => {
               const cat = categories.find((c) => c.id === item.categoryId);
-              const isOrderable = Boolean(
+              const isMenuEnabled = Boolean(
                 item.isActive && (cat?.isActive ?? true) && item.outletAvailability[outletId] !== false,
               );
+              const remainingPortions = getRemainingPortionsAfterCart(item);
+              const isStockBlocked = isMenuEnabled && remainingPortions !== null && remainingPortions <= 0;
+              const isOrderable = isMenuEnabled && !isStockBlocked;
               const pricing = resolveEffectiveItemPricing(item, categories, outletId);
               const inCartQty = activeCartQtyByItemId[item.id] ?? 0;
+              const hasOtherDraftReserve =
+                isOrderable &&
+                remainingPortions !== null &&
+                item.recipeAvailability?.some(
+                  (ra) =>
+                    ra.draftReservedQty > (draftStockStatus.draftNeedByIngId.get(ra.ingredientId) ?? 0) &&
+                    ra.availableBalance - ra.draftReservedQty < ra.quantityPerUnit,
+                );
 
               return (
-                <button
+                <motion.button
                   key={item.id}
                   type="button"
+                  whileTap={isOrderable && activeOrder && !activeOrder.billFrozen ? {scale: 0.965} : undefined}
                   disabled={!isOrderable || !activeOrder || activeOrder.billFrozen}
                   onClick={() => handleAddItem(item.id)}
-                  className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
+                  className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-colors ${
                     isOrderable
                       ? inCartQty > 0
-                        ? 'border-[#F5C3B3] bg-white shadow-2xs hover:border-[#E85D35] active:scale-[0.97] active:bg-[#FFF4F0]'
-                        : 'border-[#E5E7EB] bg-white hover:border-[#E85D35] active:scale-[0.97] active:bg-[#FFF4F0]'
-                      : 'cursor-not-allowed border-[#E5E7EB] bg-[#F5F6F8] opacity-60'
+                        ? 'border-[#F5C3B3] bg-white shadow-2xs hover:border-[#E85D35]'
+                        : 'border-[#E5E7EB] bg-white hover:border-[#E85D35]'
+                      : 'cursor-not-allowed border-[#E5E7EB] bg-[#F5F6F8] opacity-65'
                   }`}
                 >
                   <div className="relative h-20 w-full shrink-0 border-b border-[#ECEEF2] bg-[#F5F6F8]">
@@ -866,9 +997,14 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                       disabled={!isOrderable}
                       className="h-full w-full"
                     />
-                    {!isOrderable && (
+                    {!isMenuEnabled && (
                       <span className="absolute right-1.5 top-1.5 rounded bg-[#202124]/85 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                         Out
+                      </span>
+                    )}
+                    {isStockBlocked && (
+                      <span className="absolute right-1.5 top-1.5 rounded bg-[#B84220]/95 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        {(item.maxPreparableQty ?? 0) === 0 ? 'Stock Out' : 'Cart Max'}
                       </span>
                     )}
                     {isOrderable && inCartQty > 0 && (
@@ -881,6 +1017,22 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                         -{pricing.discountPercent}%
                       </span>
                     )}
+                    {isOrderable &&
+                      (item.stockStatus === 'LOW_STOCK' || (remainingPortions !== null && remainingPortions <= 3)) && (
+                        <span
+                          className={`absolute bottom-1.5 left-1.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold shadow-2xs ${
+                            hasOtherDraftReserve
+                              ? 'bg-[#B84220] text-white'
+                              : 'bg-[#FFF9ED]/95 text-[#925708] border border-[#F6D79A]'
+                          }`}
+                        >
+                          {hasOtherDraftReserve
+                            ? `${remainingPortions} left · Contended`
+                            : remainingPortions !== null
+                              ? `Low · ${remainingPortions} left`
+                              : 'Low Stock'}
+                        </span>
+                      )}
                   </div>
 
                   <div className="flex flex-1 flex-col justify-between p-2.5">
@@ -921,7 +1073,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                       )}
                     </div>
                   </div>
-                </button>
+                </motion.button>
               );
             })}
           </div>
@@ -929,7 +1081,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       </section>
 
       {/* PANE 3: Order Cart, KOT Submission & Billing */}
-      <aside className={`${compactTab === 'cart' ? 'flex w-full' : 'hidden'} h-full shrink-0 flex-col border-l border-[#E5E7EB] bg-white md:flex md:w-[276px] lg:w-[312px] xl:w-[348px]`}>
+      <aside className={`${compactTab === 'cart' ? 'flex w-full' : 'hidden'} h-full shrink-0 flex-col border-l border-[#E5E7EB] bg-white md:flex md:w-[296px] lg:w-[316px] xl:w-[348px]`}>
         {!activeOrder || !billCalc ? (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center">
             <p className="text-sm font-semibold text-[#202124]">No order selected</p>
@@ -943,7 +1095,9 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
             <div className="border-b border-[#E5E7EB] px-3.5 py-2.5">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="truncate font-[family-name:var(--font-display)] text-base font-bold text-[#202124]">
-                  {activeOrder.tableNumber ? `Table ${activeOrder.tableNumber}` : activeOrder.customerLabel}
+                  {activeOrder.tableNumber
+                    ? `Table ${activeOrder.tableNumber}${activeOrder.floorName ? ` · ${activeOrder.floorName}` : ''}`
+                    : activeOrder.customerLabel}
                 </h2>
                 <span className="shrink-0 font-mono text-[11px] font-semibold text-[#737780] tabular-nums">
                   {orderKots.length} KOT{orderKots.length === 1 ? '' : 's'}
@@ -981,6 +1135,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                 </div>
               ) : (
                 <ul className="divide-y divide-[#ECEEF2]">
+                  <AnimatePresence initial={false}>
                   {activeOrder.lines.map((line) => {
                     const activeQty = line.quantity - line.cancelledQuantity;
                     const draftDelta = line.quantity - line.submittedQuantity;
@@ -993,7 +1148,14 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                       !activeOrder.billFrozen && cancellableQty > 0;
 
                     return (
-                      <li key={line.id} className="py-2.5">
+                      <motion.li
+                        key={line.id}
+                        initial={{opacity: 0, y: 6}}
+                        animate={{opacity: 1, y: 0}}
+                        exit={{opacity: 0, height: 0}}
+                        transition={{duration: 0.14}}
+                        className="py-2.5"
+                      >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <div
@@ -1139,9 +1301,10 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                             </button>
                           </div>
                         )}
-                      </li>
+                      </motion.li>
                     );
                   })}
+                  </AnimatePresence>
                 </ul>
               )}
             </div>
@@ -1194,18 +1357,41 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
               </div>
 
               <div className="mt-2.5 space-y-2">
+                {unsubmittedCount > 0 && draftStockStatus.shortages.length > 0 && (
+                  <div className="rounded-xl border border-[#F5C3B3] bg-[#FFF4F0] p-2.5 text-[11px] text-[#B84220]">
+                    <div className="flex items-start gap-1.5 font-semibold">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>Cannot send draft — insufficient stock:</span>
+                    </div>
+                    <div className="mt-1 space-y-0.5 pl-5 font-mono">
+                      {draftStockStatus.shortages.map((s) => (
+                        <div key={s.ingredientName}>
+                          {s.ingredientName}: need {s.needed} {s.baseUnit} · avail {s.available} {s.baseUnit}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <button
                   type="button"
-                  disabled={unsubmittedCount === 0 || activeOrder.billFrozen || isBusy}
+                  disabled={
+                    unsubmittedCount === 0 ||
+                    activeOrder.billFrozen ||
+                    draftStockStatus.shortages.length > 0 ||
+                    isBusy
+                  }
                   onClick={handleSendToKitchen}
                   className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D35] px-4 text-sm font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Send className="h-4 w-4" />
                   {isBusy && unsubmittedCount > 0
                     ? 'Sending...'
-                    : unsubmittedCount > 0
-                      ? `Send to Kitchen (${unsubmittedCount})`
-                      : 'Sent to Kitchen'}
+                    : draftStockStatus.shortages.length > 0
+                      ? 'Adjust Stock-Short Drafts'
+                      : unsubmittedCount > 0
+                        ? `Send to Kitchen (${unsubmittedCount})`
+                        : 'Sent to Kitchen'}
                 </button>
 
                 <button
@@ -1243,6 +1429,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       </div>
 
       {/* Cancel Submitted Item Modal (supports partial-quantity cancellation) */}
+      <AnimatePresence>
       {cancelTargetLine && (() => {
         const maxCancelable = Math.max(
           1,
@@ -1250,12 +1437,21 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
             cancelTargetLine.submittedQuantity - cancelTargetLine.cancelledQuantity,
         );
         return (
-          <div
+          <motion.div
+            key="cancel-line-modal"
+            initial={{opacity: 0}}
+            animate={{opacity: 1}}
+            exit={{opacity: 0}}
+            transition={{duration: 0.15}}
             className="fixed inset-0 z-50 flex items-center justify-center bg-[#202124]/45 p-4"
             role="dialog"
             aria-modal="true"
           >
-            <form
+            <motion.form
+              initial={{opacity: 0, scale: 0.97, y: 8}}
+              animate={{opacity: 1, scale: 1, y: 0}}
+              exit={{opacity: 0, scale: 0.97, y: 8}}
+              transition={{duration: 0.16, ease: [0.16, 1, 0.3, 1]}}
               onSubmit={handleConfirmCancelLine}
               className="w-full max-w-md rounded-xl border border-[#E5E7EB] bg-white p-5 shadow-xl"
             >
@@ -1328,19 +1524,32 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                   {isBusy ? 'Cancelling...' : `Confirm Cancel (${cancelQty}×)`}
                 </button>
               </div>
-            </form>
-          </div>
+            </motion.form>
+          </motion.div>
         );
       })()}
+      </AnimatePresence>
 
       {/* Bill Preview, Discount & Split Payment Modal */}
+      <AnimatePresence>
       {isBillingModalOpen && activeOrder && billCalc && (
-        <div
+        <motion.div
+          key="billing-modal"
+          initial={{opacity: 0}}
+          animate={{opacity: 1}}
+          exit={{opacity: 0}}
+          transition={{duration: 0.16}}
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#202124]/50 p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl">
+          <motion.div
+            initial={{opacity: 0, scale: 0.97, y: 10}}
+            animate={{opacity: 1, scale: 1, y: 0}}
+            exit={{opacity: 0, scale: 0.97, y: 10}}
+            transition={{duration: 0.18, ease: [0.16, 1, 0.3, 1]}}
+            className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
+          >
             <div className="flex items-center justify-between border-b border-[#E5E7EB] px-6 py-4">
               <div>
                 <h2 className="font-[family-name:var(--font-display)] text-lg font-bold text-[#202124]">
@@ -1536,6 +1745,24 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                           placeholder="Enter partial or full amount"
                           className="mt-1 h-11 w-full rounded-lg border border-[#D1D5DB] px-3 font-mono text-sm font-semibold focus:border-[#E85D35] focus:outline-none"
                         />
+                        {billCalc.outstandingBalance >= 2 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setPayAmount(billCalc.outstandingBalance.toFixed(2))}
+                              className="min-h-[34px] rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] px-2.5 font-mono text-[11px] font-semibold text-[#202124] hover:border-[#202124]"
+                            >
+                              Full ({formatINR(billCalc.outstandingBalance, true)})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPayAmount((billCalc.outstandingBalance / 2).toFixed(2))}
+                              className="min-h-[34px] rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] px-2.5 font-mono text-[11px] font-semibold text-[#737780] hover:border-[#202124] hover:text-[#202124]"
+                            >
+                              50% Split ({formatINR(billCalc.outstandingBalance / 2, true)})
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       {payMethod === 'CASH' ? (
@@ -1630,9 +1857,10 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                 </div>
               </div>
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 };

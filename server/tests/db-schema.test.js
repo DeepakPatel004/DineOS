@@ -69,9 +69,9 @@ describe.skipIf(!hasTestDb)('Phase 1 — PostgreSQL schema, migrations, seed & D
       tables: 16,
       categories: 5,
       items: 24,
-      ingredients: 28,
-      recipe_items: 17,
-      balances: 56,
+      ingredients: 33,
+      recipe_items: 23,
+      balances: 66,
     });
 
     const menuCheck = await pool.query(

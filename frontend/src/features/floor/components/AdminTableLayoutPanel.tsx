@@ -215,8 +215,6 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
   mode,
   table,
   allFloorTables = [],
-  allOutletTables = [],
-  floors = [],
   floorId,
   floorName,
   onDraftChange,
@@ -230,8 +228,7 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
   const [capacity, setCapacity] = useState<number>(4);
   const [shape, setShape] = useState<TableShape>('square');
 
-  const outletTableScope = allOutletTables.length > 0 ? allOutletTables : allFloorTables;
-  const suggestedNextNumber = suggestNextTableNumber(outletTableScope);
+  const suggestedNextNumber = suggestNextTableNumber(allFloorTables);
 
   useEffect(() => {
     if (mode === 'edit' && table) {
@@ -240,7 +237,7 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
       setShape(table.shape);
       onDraftChange?.(null);
     } else if (mode === 'create') {
-      const initialNum = suggestNextTableNumber(outletTableScope);
+      const initialNum = suggestNextTableNumber(allFloorTables);
       const initialShape: TableShape = 'square';
       const initialCap = clampCapacityToShape(initialShape, 4);
       const initialDims = getShapeDimensions(initialShape, initialCap);
@@ -305,21 +302,16 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
       capacity !== table!.capacity ||
       shape !== table!.shape);
 
-  // Live pre-save validation (outlet-wide unique number, active guest count, floor bounds, overlap)
+  // Live pre-save validation (floor-scoped unique number, active guest count, floor bounds, overlap)
   let previewConflict: string | null = null;
   const cleanEnteredNumber = tableNumber.trim().toUpperCase();
   if (cleanEnteredNumber) {
-    const duplicate = outletTableScope.find(
+    const duplicate = allFloorTables.find(
       (other) =>
         other.id !== table?.id && other.tableNumber.trim().toUpperCase() === cleanEnteredNumber,
     );
     if (duplicate) {
-      const dupFloorName =
-        floors.find((f) => f.id === duplicate.floorId)?.name ?? duplicate.floorId;
-      previewConflict =
-        duplicate.floorId === floorId
-          ? `Table ${duplicate.tableNumber} already exists on ${floorName}.`
-          : `Table ${duplicate.tableNumber} is already used on "${dupFloorName}" in this outlet.`;
+      previewConflict = `Table ${duplicate.tableNumber} already exists on ${floorName}.`;
     }
   }
 
@@ -456,7 +448,7 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
               <label htmlFor="admin-table-number" className="text-xs font-semibold text-[#202124]">
                 Table Number
               </label>
-              <span className="text-[10px] text-[#737780]">Unique across outlet</span>
+              <span className="text-[10px] text-[#737780]">Unique on {floorName}</span>
             </div>
             <input
               id="admin-table-number"

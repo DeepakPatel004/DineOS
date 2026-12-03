@@ -163,14 +163,16 @@ export function createTablesRepo(dbPool) {
       return rows[0];
     },
 
-    async findTableByOutletAndNumber(client, outletId, tableNumber) {
+    async findTableByOutletFloorAndNumber(client, outletId, floorName, tableNumber) {
       const { rows } = await client.query(
         `SELECT id, outlet_id, table_number, floor_name, is_active
          FROM dining_table
-         WHERE outlet_id = $1 AND LOWER(table_number) = LOWER($2)
+         WHERE outlet_id = $1
+           AND LOWER(floor_name) = LOWER($2)
+           AND LOWER(table_number) = LOWER($3)
          LIMIT 1
          FOR UPDATE`,
-        [outletId, tableNumber]
+        [outletId, floorName, tableNumber]
       );
       return rows[0] || null;
     },

@@ -235,5 +235,25 @@ describe.skipIf(!hasTestDb)('Phase 8 — Brand Admin Dashboard Metrics, Top Item
         bills: 0,
       },
     });
+
+    // Staff productivity & kitchen SLA analytics endpoint
+    const staffPerfRes = await request(app)
+      .get('/api/dashboard/staff-performance?outletId=ALL&range=TODAY')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(staffPerfRes.status).toBe(200);
+    const staffRows = staffPerfRes.body.data.staff;
+    expect(Array.isArray(staffRows)).toBe(true);
+    const chdWaiter = staffRows.find((s) => s.email === 'staff.chd@urbanfork.in');
+    expect(chdWaiter).toBeDefined();
+    expect(chdWaiter.ordersClosed).toBe(1);
+    expect(chdWaiter.revenueHandled).toBe(627.9);
+    const chdChef = staffRows.find((s) => s.email === 'kitchen.chd@urbanfork.in');
+    expect(chdChef).toBeDefined();
+    expect(chdChef.kotsCompleted).toBe(1);
+    expect(chdChef.itemsPrepared).toBe(2);
+    const mohChef = staffRows.find((s) => s.email === 'kitchen.moh@urbanfork.in');
+    expect(mohChef).toBeDefined();
+    expect(mohChef.kotsCompleted).toBe(1);
+    expect(mohChef.itemsPrepared).toBe(1);
   }, 300_000);
 });

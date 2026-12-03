@@ -1,4 +1,5 @@
 import React from 'react';
+import {AnimatePresence, motion} from 'motion/react';
 import {AlertCircle, CheckCircle2, Info, RefreshCw, SearchX, X} from 'lucide-react';
 import type {ToastItem} from '@/src/hooks/useToast';
 
@@ -143,48 +144,53 @@ export const ToastContainer: React.FC<{
   toasts: ToastItem[];
   onDismiss: (id: string) => void;
 }> = ({toasts, onDismiss}) => {
-  if (toasts.length === 0) return null;
-
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-[340px] max-w-[calc(100vw-2rem)] flex-col gap-2"
+      className="pointer-events-none fixed bottom-20 right-4 z-50 flex w-[340px] max-w-[calc(100vw-2rem)] flex-col gap-2 sm:bottom-4"
     >
-      {toasts.map((toast) => {
-        const icon =
-          toast.tone === 'success' ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#1E8E5A]" />
-          ) : toast.tone === 'error' ? (
-            <AlertCircle className="h-4 w-4 shrink-0 text-[#E85D35]" />
-          ) : toast.tone === 'warning' ? (
-            <AlertCircle className="h-4 w-4 shrink-0 text-[#C97A10]" />
-          ) : (
-            <Info className="h-4 w-4 shrink-0 text-[#737780]" />
-          );
+      <AnimatePresence initial={false}>
+        {toasts.map((toast) => {
+          const icon =
+            toast.tone === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#1E8E5A]" />
+            ) : toast.tone === 'error' ? (
+              <AlertCircle className="h-4 w-4 shrink-0 text-[#E85D35]" />
+            ) : toast.tone === 'warning' ? (
+              <AlertCircle className="h-4 w-4 shrink-0 text-[#C97A10]" />
+            ) : (
+              <Info className="h-4 w-4 shrink-0 text-[#737780]" />
+            );
 
-        return (
-          <div
-            key={toast.id}
-            className="pointer-events-auto flex items-start gap-3 rounded-lg border border-[#E5E7EB] bg-white px-3.5 py-3 shadow-md"
-          >
-            <div className="mt-0.5">{icon}</div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-[#202124]">{toast.title}</p>
-              {toast.description && (
-                <p className="mt-0.5 text-xs leading-relaxed text-[#737780]">{toast.description}</p>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => onDismiss(toast.id)}
-              aria-label="Dismiss notification"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#737780] transition-colors hover:bg-[#F5F6F8] hover:text-[#202124]"
+          return (
+            <motion.div
+              key={toast.id}
+              layout
+              initial={{opacity: 0, y: 12, scale: 0.96}}
+              animate={{opacity: 1, y: 0, scale: 1}}
+              exit={{opacity: 0, y: 8, scale: 0.96}}
+              transition={{duration: 0.16, ease: [0.16, 1, 0.3, 1]}}
+              className="pointer-events-auto flex items-start gap-3 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-3 shadow-lg"
             >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        );
-      })}
+              <div className="mt-0.5">{icon}</div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-[#202124]">{toast.title}</p>
+                {toast.description && (
+                  <p className="mt-0.5 text-xs leading-relaxed text-[#737780]">{toast.description}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onDismiss(toast.id)}
+                aria-label="Dismiss notification"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[#737780] transition-colors hover:bg-[#F5F6F8] hover:text-[#202124]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </motion.div>
+          );
+        })}
+      </AnimatePresence>
     </div>
   );
 };

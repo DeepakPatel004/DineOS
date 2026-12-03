@@ -1,7 +1,8 @@
 import React, {useMemo, useRef, useState} from 'react';
-import {useQuery} from '@tanstack/react-query';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   Check,
+  ChefHat,
   Edit3,
   ImagePlus,
   Link2,
@@ -59,6 +60,12 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
   const [isSavingDish, setIsSavingDish] = useState(false);
   const [busyToggleKeys, setBusyToggleKeys] = useState<Record<string, boolean>>({});
+  const [recipeModalItem, setRecipeModalItem] = useState<MenuItem | null>(null);
+  const [recipeDraftRows, setRecipeDraftRows] = useState<
+    Array<{ingredientId: string; quantityText: string}>
+  >([]);
+  const [isSavingRecipe, setIsSavingRecipe] = useState(false);
+  const queryClient = useQueryClient();
 
   // Per-category discount draft editor (open when Admin turns Discount On or clicks Edit)
   const [catDiscountDrafts, setCatDiscountDrafts] = useState<
@@ -126,8 +133,8 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     for (const comp of components) {
       const ing = ingredientsById.get(comp.ingredientId);
       if (!ing) continue;
-      const bal = ing.outletBalances[targetOutletId] ?? 0;
-      if (bal < comp.quantityPerUnit) {
+      const free = Math.max(0, (ing.outletBalances[targetOutletId] ?? 0) - (ing.outletQueued?.[targetOutletId] ?? 0));
+      if (free < comp.quantityPerUnit) {
         missing.push(ing.name);
       }
     }
@@ -673,6 +680,95 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     return Math.round(p * (1 - d / 100) * 100) / 100;
   }, [dishPrice, dishDiscountEnabled, dishDiscount]);
 
+  const openRecipeModal = (item: MenuItem) => {
+    const existing = recipesByItem[item.id] ?? [];
+    setRecipeDraftRows(
+      existing.map((c) => ({
+        ingredientId: c.ingredientId,
+        quantityText: String(c.quantityPerUnit),
+      })),
+    );
+    setRecipeModalItem(item);
+  };
+
+  const handleAddRecipeRow = () => {
+    const allIngs = ingredientsQuery.data ?? [];
+    if (allIngs.length === 0) {
+      onNotify({
+        title: 'No ingredients available',
+        description: 'Create ingredients in Stock before linking dish recipes.',
+        tone: 'warning',
+      });
+      return;
+    }
+    const usedIds = new Set(recipeDraftRows.map((r) => r.ingredientId));
+    const nextIng = allIngs.find((i) => !usedIds.has(i.id)) ?? allIngs[0];
+    setRecipeDraftRows((prev) => [
+      ...prev,
+      {ingredientId: nextIng.id, quantityText: '50'},
+    ]);
+  };
+
+  const handleSaveRecipeModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recipeModalItem || isSavingRecipe) return;
+
+    const seen = new Set<string>();
+    const parsedComponents: Array<{ingredientId: string; quantityPerUnit: number}> = [];
+    for (const row of recipeDraftRows) {
+      if (!row.ingredientId) continue;
+      if (seen.has(row.ingredientId)) {
+        const dupName = ingredientsById.get(row.ingredientId)?.name ?? 'ingredient';
+        onNotify({
+          title: 'Duplicate ingredient in recipe',
+          description: `${dupName} is listed more than once. Combine quantities into a single row.`,
+          tone: 'error',
+        });
+        return;
+      }
+      const qty = Number(row.quantityText);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        onNotify({
+          title: 'Invalid recipe quantity',
+          description: 'Every ingredient quantity must be greater than zero.',
+          tone: 'error',
+        });
+        return;
+      }
+      seen.add(row.ingredientId);
+      parsedComponents.push({ingredientId: row.ingredientId, quantityPerUnit: qty});
+    }
+
+    setIsSavingRecipe(true);
+    try {
+      await liveApi.saveItemRecipe(recipeModalItem.id, parsedComponents);
+      await Promise.all([
+        queryClient.invalidateQueries({queryKey: ['inventory-recipes']}),
+        queryClient.invalidateQueries({queryKey: ['outlet-menu']}),
+        queryClient.invalidateQueries({queryKey: ['kitchen-pantry']}),
+      ]);
+      await recipesQuery.refetch();
+      onMutated();
+      onNotify({
+        title: `${recipeModalItem.name} recipe updated`,
+        description:
+          parsedComponents.length === 0
+            ? 'No recipe linked (stock check bypassed like bottled items).'
+            : `${parsedComponents.length} ingredient(s) saved. Earlier sent KOT snapshots remain locked.`,
+        tone: 'success',
+      });
+      setRecipeModalItem(null);
+    } catch (err) {
+      onNotify({
+        title: 'Could not save recipe',
+        description: err instanceof Error ? err.message : 'Unable to update recipe.',
+        tone: 'error',
+      });
+    } finally {
+      setIsSavingRecipe(false);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white">
       {/* Header */}
@@ -1108,6 +1204,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                   defaultPricingOutletId,
                 );
                 const anyOutletAvailable = outlets.some((o) => Boolean(item.outletAvailability[o.id]));
+                const itemRecipe = recipesByItem[item.id] ?? [];
                 const outletShortageAlerts =
                   item.isActive && !catDisabled
                     ? outlets
@@ -1150,6 +1247,27 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#737780]">
                             <span>{cat?.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => openRecipeModal(item)}
+                              title={
+                                itemRecipe.length > 0
+                                  ? itemRecipe
+                                      .map((c) => `${c.ingredientName}: ${c.quantityPerUnit}${c.baseUnit}`)
+                                      .join(', ')
+                                  : 'Click to link ingredients for this dish'
+                              }
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                                itemRecipe.length > 0
+                                  ? 'bg-[#EEF4FF] text-[#1D4ED8] hover:bg-[#DBEAFE]'
+                                  : 'bg-[#F5F6F8] text-[#737780] hover:bg-[#ECEEF2] hover:text-[#202124]'
+                              }`}
+                            >
+                              <ChefHat className="h-3 w-3" />
+                              {itemRecipe.length > 0
+                                ? `${itemRecipe.length} ingredient${itemRecipe.length === 1 ? '' : 's'}`
+                                : 'No recipe'}
+                            </button>
                             {item.discountPercent > 0 && (
                               <span
                                 className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
@@ -1263,6 +1381,15 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
 
                     <td className="py-3 pl-3 pr-5 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openRecipeModal(item)}
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#737780] transition-all hover:border-[#BFDBFE] hover:bg-[#EEF4FF] hover:text-[#1D4ED8] active:scale-[0.95]"
+                          aria-label={`Recipe for ${item.name}`}
+                          title="View or edit recipe"
+                        >
+                          <ChefHat className="h-4 w-4" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditModal(item)}
@@ -1705,6 +1832,159 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                         : 'Create Dish'}
                 </button>
               </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Dish Recipe View & Editor Modal */}
+      {recipeModalItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#202124]/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Recipe for ${recipeModalItem.name}`}
+        >
+          <form
+            onSubmit={handleSaveRecipeModal}
+            className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b border-[#ECEEF2] px-5 py-4">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-bold text-[#202124]">
+                  <ChefHat className="h-4 w-4 text-[#E85D35]" />
+                  Recipe · {recipeModalItem.name}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#737780]">
+                  Ingredients deducted automatically per portion when kitchen accepts a KOT.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingRecipe}
+                onClick={() => setRecipeModalItem(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-[#737780] hover:bg-[#F5F6F8]"
+                aria-label="Close recipe editor"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4 dine-scroll">
+              <div className="rounded-xl border border-[#F2E6DE] bg-[#FFF8F4] px-3.5 py-2.5 text-[11px] text-[#8B3A1D]">
+                Changes take effect immediately for outlet stock limits & upcoming KOTs. Earlier sent KOT snapshots remain locked as ordered.
+              </div>
+
+              {recipeDraftRows.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-4 py-6 text-center text-xs text-[#737780]">
+                  No ingredients linked yet (e.g. bottled items). Click <strong>Add Ingredient</strong> below to track consumption per portion.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {recipeDraftRows.map((row, idx) => {
+                    const selectedIng = ingredientsById.get(row.ingredientId);
+                    const unit = selectedIng?.baseUnit ?? 'unit';
+                    return (
+                      <div
+                        key={`${idx}-${row.ingredientId}`}
+                        className="rounded-xl border border-[#E5E7EB] bg-white p-3"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            value={row.ingredientId}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              setRecipeDraftRows((prev) =>
+                                prev.map((r, rIdx) => (rIdx === idx ? {...r, ingredientId: nextId} : r)),
+                              );
+                            }}
+                            className="h-10 min-w-[180px] flex-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-medium text-[#202124] focus:border-[#E85D35] focus:outline-none"
+                          >
+                            {(ingredientsQuery.data ?? []).map((ing) => (
+                              <option key={ing.id} value={ing.id}>
+                                {ing.name} ({ing.baseUnit})
+                              </option>
+                            ))}
+                          </select>
+
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0.001"
+                              required
+                              value={row.quantityText}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setRecipeDraftRows((prev) =>
+                                  prev.map((r, rIdx) => (rIdx === idx ? {...r, quantityText: val} : r)),
+                                );
+                              }}
+                              className="h-10 w-24 rounded-lg border border-[#D1D5DB] px-2.5 text-right font-mono text-xs font-semibold text-[#202124] focus:border-[#E85D35] focus:outline-none"
+                            />
+                            <span className="w-10 text-xs font-medium text-[#737780]">{unit}</span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRecipeDraftRows((prev) => prev.filter((_, rIdx) => rIdx !== idx))
+                            }
+                            aria-label="Remove ingredient row"
+                            className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#737780] hover:border-[#F5C3B3] hover:bg-[#FFF4F0] hover:text-[#B84220]"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        {selectedIng && outlets.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#737780]">
+                            {outlets.map((o) => {
+                              const onHand = selectedIng.outletBalances[o.id] ?? 0;
+                              const queued = selectedIng.outletQueued?.[o.id] ?? 0;
+                              const free = Math.max(0, onHand - queued);
+                              const qtyNum = Number(row.quantityText) || 0;
+                              const portions = qtyNum > 0 ? Math.floor(free / qtyNum) : 0;
+                              return (
+                                <span key={o.id}>
+                                  {o.name}: <strong className="text-[#202124]">{free}{unit}</strong> free ({portions} portions)
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleAddRecipeRow}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-dashed border-[#D1D5DB] px-3.5 text-xs font-semibold text-[#202124] hover:border-[#E85D35] hover:text-[#E85D35]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Ingredient
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[#ECEEF2] px-5 py-3.5">
+              <button
+                type="button"
+                disabled={isSavingRecipe}
+                onClick={() => setRecipeModalItem(null)}
+                className="min-h-[40px] rounded-lg border border-[#D1D5DB] px-4 text-xs font-medium text-[#202124] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingRecipe}
+                className="min-h-[40px] rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28] disabled:opacity-50"
+              >
+                {isSavingRecipe ? 'Saving Recipe...' : 'Save Recipe'}
+              </button>
             </div>
           </form>
         </div>

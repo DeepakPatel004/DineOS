@@ -1,4 +1,5 @@
 import React from 'react';
+import {motion} from 'motion/react';
 import {
   BarChart3,
   Boxes,
@@ -49,7 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside
       aria-label="Primary navigation"
-      className="order-2 flex h-[60px] w-full shrink-0 flex-row items-center justify-between border-t border-[#E5E7EB] bg-white px-2 select-none sm:order-1 sm:h-full sm:w-[72px] sm:flex-col sm:border-r sm:border-t-0 sm:px-0 sm:py-2.5"
+      className="order-2 flex min-h-[60px] w-full shrink-0 flex-row items-center justify-between border-t border-[#E5E7EB] bg-white px-2 pb-[env(safe-area-inset-bottom)] select-none sm:order-1 sm:h-full sm:w-[72px] sm:flex-col sm:border-r sm:border-t-0 sm:px-0 sm:py-2.5"
     >
       <nav className="flex flex-1 flex-row items-center justify-around gap-1 sm:w-full sm:flex-none sm:flex-col sm:justify-start sm:gap-1.5 sm:px-1.5">
         {visibleItems.map((item) => {
@@ -61,19 +62,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={() => onSelectNav(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`group flex min-h-[48px] min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 transition-all active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E85D35] sm:min-h-[56px] sm:w-full sm:px-1 ${
+              className={`group relative flex min-h-[48px] min-w-[54px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 transition-colors active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E85D35] sm:min-h-[56px] sm:w-full sm:px-1 ${
                 isActive
-                  ? 'bg-[#FFF4F0] text-[#E85D35]'
+                  ? 'text-[#E85D35]'
                   : 'text-[#737780] hover:bg-[#F5F6F8] hover:text-[#202124]'
               }`}
             >
+              {isActive && (
+                <motion.span
+                  layoutId="sidebar-active-indicator"
+                  transition={{type: 'spring', stiffness: 460, damping: 36}}
+                  className="pointer-events-none absolute inset-0 rounded-xl bg-[#FFF4F0]"
+                />
+              )}
               <Icon
-                className={`h-5 w-5 transition-colors ${
+                className={`relative z-10 h-5 w-5 transition-colors ${
                   isActive ? 'text-[#E85D35]' : 'text-[#737780] group-hover:text-[#202124]'
                 }`}
               />
               <span
-                className={`whitespace-nowrap text-[11px] leading-none tracking-[-0.01em] ${
+                className={`relative z-10 whitespace-nowrap text-[11px] leading-none tracking-[-0.01em] ${
                   isActive ? 'font-semibold text-[#E85D35]' : 'font-medium'
                 }`}
               >

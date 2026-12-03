@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {QueryClient, QueryClientProvider, useQuery, useQueryClient} from '@tanstack/react-query';
+import {MotionConfig} from 'motion/react';
 import {ToastContainer} from './components/ui/StateViews';
 import {LoginScreen} from './features/auth/components/LoginScreen';
 import {SuperAdminHub} from './features/auth/components/SuperAdminHub';
@@ -584,10 +585,9 @@ function DineOSWorkspace() {
     floorBulkBusyRef.current = true;
     try {
       if (payload.targetCount > currentCount) {
-        const allOutletTables = await liveApi.listAllOutletTables(effectiveOutletId);
-        const existingNums = new Set(allOutletTables.map((t) => t.tableNumber.trim().toUpperCase()));
+        const existingNums = new Set(currentTables.map((t) => t.tableNumber.trim().toUpperCase()));
         let maxSeq = 0;
-        for (const t of allOutletTables) {
+        for (const t of currentTables) {
           const match = /^T(\d+)$/i.exec(t.tableNumber.trim());
           if (match) maxSeq = Math.max(maxSeq, Number(match[1]));
         }
@@ -696,10 +696,18 @@ function DineOSWorkspace() {
   const handleAddFloorToOutlet = async (payload: {name: string; initialTables: number}) => {
     if (!effectiveOutletId || !permissions.canManageTables) return;
     try {
-      const allOutletTables = await liveApi.listAllOutletTables(effectiveOutletId);
-      const existingNums = new Set(allOutletTables.map((t) => t.tableNumber.trim().toUpperCase()));
+      const cleanNewFloorName = payload.name.trim();
+      const matchingExistingFloor = floors.find(
+        (f) => f.name.trim().toLowerCase() === cleanNewFloorName.toLowerCase(),
+      );
+      const sameFloorTables = matchingExistingFloor
+        ? (await liveApi.listAllOutletTables(effectiveOutletId)).filter(
+            (t) => t.floorId === matchingExistingFloor.id,
+          )
+        : [];
+      const existingNums = new Set(sameFloorTables.map((t) => t.tableNumber.trim().toUpperCase()));
       let maxSeq = 0;
-      for (const t of allOutletTables) {
+      for (const t of sameFloorTables) {
         const match = /^T(\d+)$/i.exec(t.tableNumber.trim());
         if (match) maxSeq = Math.max(maxSeq, Number(match[1]));
       }
@@ -716,7 +724,7 @@ function DineOSWorkspace() {
         existingNums.add(label);
         const created = await liveApi.createTable(effectiveOutletId, {
           tableNumber: label,
-          floorName: payload.name.trim(),
+          floorName: cleanNewFloorName,
           seatingCapacity: 4,
           shape: 'square',
         });
@@ -1001,8 +1009,10 @@ function DineOSWorkspace() {
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <DineOSWorkspace />
-    </QueryClientProvider>
+    <MotionConfig reducedMotion="user">
+      <QueryClientProvider client={queryClient}>
+        <DineOSWorkspace />
+      </QueryClientProvider>
+    </MotionConfig>
   );
 }

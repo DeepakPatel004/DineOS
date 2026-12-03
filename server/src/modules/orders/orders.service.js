@@ -13,6 +13,112 @@ import { roundHalfUp2, toDecimal, toMoneyNumber } from '../../common/money/money
 import { resolveEffectiveMenuPricing } from '../../common/money/menuPricing.js';
 import { calculateBillAmounts } from '../billing/billing.calculator.js';
 
+function buildShortageMessage(blockingShortages) {
+  const first = blockingShortages[0];
+  return blockingShortages.length === 1
+    ? `Not enough ${first.ingredientName}: need ${first.needed} ${first.baseUnit}, only ${first.available} ${first.baseUnit} free.`
+    : `Insufficient ingredient stock for ${blockingShortages.map((s) => s.ingredientName).join(', ')}.`;
+}
+
+async function evaluateLockedStockNeeds({
+  ordersRepo,
+  client,
+  outletId,
+  neededByIngredient,
+  enforceStrict,
+}) {
+  const stockWarnings = [];
+  const blockingShortages = [];
+  if (neededByIngredient.size === 0) {
+    return { stockWarnings, blockingShortages };
+  }
+
+  const stockRows = await ordersRepo.lockIngredientBalancesAndPromised(
+    client,
+    outletId,
+    Array.from(neededByIngredient.keys())
+  );
+  for (const row of stockRows) {
+    const needed = neededByIngredient.get(row.ingredient_id);
+    const available = toDecimal(row.balance).minus(toDecimal(row.promised_in_new_kots));
+    const remainingAfter = available.minus(needed);
+    const threshold = toDecimal(row.low_stock_threshold);
+
+    if (remainingAfter.lt(0)) {
+      const shortageEntry = {
+        ingredientId: row.ingredient_id,
+        ingredientName: row.ingredient_name,
+        baseUnit: row.base_unit,
+        needed: Number(needed.toFixed(3)),
+        available: Number(Math.max(0, Number(available)).toFixed(3)),
+        severity: 'INSUFFICIENT_FOR_PREPARING',
+      };
+      if (enforceStrict) {
+        blockingShortages.push(shortageEntry);
+      }
+      stockWarnings.push(shortageEntry);
+    } else if (remainingAfter.lte(threshold)) {
+      stockWarnings.push({
+        ingredientId: row.ingredient_id,
+        ingredientName: row.ingredient_name,
+        baseUnit: row.base_unit,
+        needed: Number(needed.toFixed(3)),
+        available: Number(available.toFixed(3)),
+        severity: 'LOW_STOCK_WARNING',
+      });
+    }
+  }
+
+  if (blockingShortages.length > 0) {
+    throw conflict('INSUFFICIENT_STOCK', buildShortageMessage(blockingShortages), {
+      shortages: blockingShortages,
+    });
+  }
+
+  return { stockWarnings, blockingShortages };
+}
+
+async function assertUnsubmittedOrderStock({
+  ordersRepo,
+  client,
+  outletId,
+  orderId,
+  extraMenuItemId,
+  extraQty,
+}) {
+  const detail = await ordersRepo.getOrderDetail(client, orderId);
+  const qtyByItem = new Map();
+  for (const line of detail?.lines || []) {
+    const unsubmittedQty = Number(line.quantity) - Number(line.submitted_quantity);
+    if (unsubmittedQty > 0) {
+      qtyByItem.set(line.menu_item_id, (qtyByItem.get(line.menu_item_id) || 0) + unsubmittedQty);
+    }
+  }
+  if (extraMenuItemId && extraQty > 0) {
+    qtyByItem.set(extraMenuItemId, (qtyByItem.get(extraMenuItemId) || 0) + extraQty);
+  }
+
+  const itemIds = Array.from(qtyByItem.keys());
+  if (itemIds.length === 0) return;
+
+  const recipeRows = await ordersRepo.findRecipeComponentsForItems(client, itemIds);
+  const neededByIngredient = new Map();
+  for (const r of recipeRows) {
+    const portions = qtyByItem.get(r.menu_item_id) || 0;
+    if (portions <= 0) continue;
+    const prev = neededByIngredient.get(r.ingredient_id) || toDecimal(0);
+    neededByIngredient.set(r.ingredient_id, prev.plus(toDecimal(r.quantity_per_unit).times(portions)));
+  }
+
+  await evaluateLockedStockNeeds({
+    ordersRepo,
+    client,
+    outletId,
+    neededByIngredient,
+    enforceStrict: true,
+  });
+}
+
 function getCurrentIstYear() {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
@@ -184,6 +290,7 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           orderType: r.order_type,
           tableId: r.table_id,
           tableNumber: r.table_number,
+          floorName: r.floor_name || null,
           state: r.status,
           status: r.status,
           guestCount: r.guest_count,
@@ -278,7 +385,18 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
                 'Menu item is inactive or unavailable in this outlet.'
               );
             }
-            const pricing = resolveEffectiveMenuPricing({
+            if (input.enforceStockCheck === true) {
+          await assertUnsubmittedOrderStock({
+            ordersRepo,
+            client,
+            outletId: order.outlet_id,
+            orderId,
+            extraMenuItemId: menuItem.menu_item_id,
+            extraQty: input.quantity,
+          });
+        }
+
+        const pricing = resolveEffectiveMenuPricing({
               basePrice: menuItem.base_price,
               itemDiscountPercent: menuItem.item_discount_percent,
               itemDiscountScope: menuItem.item_discount_scope,
@@ -362,6 +480,17 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           );
         }
 
+        if (input.enforceStockCheck === true) {
+          await assertUnsubmittedOrderStock({
+            ordersRepo,
+            client,
+            outletId: order.outlet_id,
+            orderId,
+            extraMenuItemId: menuItem.menu_item_id,
+            extraQty: input.quantity,
+          });
+        }
+
         const pricing = resolveEffectiveMenuPricing({
           basePrice: menuItem.base_price,
           itemDiscountPercent: menuItem.item_discount_percent,
@@ -426,6 +555,12 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
         }
 
         if (input.quantity !== undefined && input.quantity > line.quantity) {
+          if (line.submitted_quantity > 0) {
+            throw conflict(
+              'ORDER_INVALID_STATE',
+              'Add a new line item for additional portions so previously sent KOT snapshots and prices stay locked.'
+            );
+          }
           const menuItem = await ordersRepo.findOrderableMenuItem(
             client,
             order.outlet_id,
@@ -436,6 +571,16 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
               'ITEM_UNAVAILABLE',
               'Menu item is inactive or not available in this outlet.'
             );
+          }
+          if (input.enforceStockCheck === true) {
+            await assertUnsubmittedOrderStock({
+              ordersRepo,
+              client,
+              outletId: order.outlet_id,
+              orderId,
+              extraMenuItemId: line.menu_item_id,
+              extraQty: input.quantity - line.quantity,
+            });
           }
         }
 
@@ -609,47 +754,16 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           }
         }
 
-        // Isolated Send-to-Kitchen locked stock check policy (PDF C.5 Reading A)
-        const stockWarnings = [];
-        if (neededByIngredient.size > 0) {
-          const stockRows = await ordersRepo.lockIngredientBalancesAndPromised(
-            client,
-            order.outlet_id,
-            Array.from(neededByIngredient.keys())
-          );
-          for (const row of stockRows) {
-            const needed = neededByIngredient.get(row.ingredient_id);
-            const available = toDecimal(row.balance).minus(toDecimal(row.promised_in_new_kots));
-            const remainingAfter = available.minus(needed);
-            const threshold = toDecimal(row.low_stock_threshold);
-
-            if (remainingAfter.lt(0)) {
-              if (sendStockCheckMode === 'block_below_zero') {
-                throw conflict(
-                  'INSUFFICIENT_STOCK',
-                  `Not enough ${row.ingredient_name}: need ${needed.toFixed(3)} ${row.base_unit}, available ${available.toFixed(3)} ${row.base_unit}.`
-                );
-              }
-              stockWarnings.push({
-                ingredientId: row.ingredient_id,
-                ingredientName: row.ingredient_name,
-                baseUnit: row.base_unit,
-                needed: Number(needed.toFixed(3)),
-                available: Number(available.toFixed(3)),
-                severity: 'INSUFFICIENT_FOR_PREPARING',
-              });
-            } else if (remainingAfter.lte(threshold)) {
-              stockWarnings.push({
-                ingredientId: row.ingredient_id,
-                ingredientName: row.ingredient_name,
-                baseUnit: row.base_unit,
-                needed: Number(needed.toFixed(3)),
-                available: Number(available.toFixed(3)),
-                severity: 'LOW_STOCK_WARNING',
-              });
-            }
-          }
-        }
+        // Isolated Send-to-Kitchen locked stock check policy (PDF C.5 Reading A + strict concurrency lock guard)
+        const enforceStrictStockCheck =
+          sendStockCheckMode === 'block_below_zero' || bodyPayload?.enforceStockCheck === true;
+        const { stockWarnings } = await evaluateLockedStockNeeds({
+          ordersRepo,
+          client,
+          outletId: order.outlet_id,
+          neededByIngredient,
+          enforceStrict: enforceStrictStockCheck,
+        });
 
         const year = getCurrentIstYear();
         const kotSeq = await ordersRepo.nextCounter(client, order.outlet_id, 'KOT', year);

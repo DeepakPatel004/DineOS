@@ -214,6 +214,14 @@ export function createOrdersRepo(dbPool) {
     async lockIngredientBalancesAndPromised(client, outletId, ingredientIds) {
       if (ingredientIds.length === 0) return [];
       const sortedIds = [...new Set(ingredientIds)].sort();
+      // Ensure balance rows exist in deterministic order before locking
+      await client.query(
+        `INSERT INTO outlet_inventory_balance (outlet_id, ingredient_id, balance)
+         SELECT $1, id, 0
+         FROM UNNEST($2::uuid[]) AS id
+         ON CONFLICT (outlet_id, ingredient_id) DO NOTHING`,
+        [outletId, sortedIds]
+      );
       // Lock real balance rows in sorted order
       await client.query(
         `SELECT ingredient_id, balance
@@ -450,6 +458,7 @@ export function createOrdersRepo(dbPool) {
            o.order_type,
            o.table_id,
            dt.table_number,
+           dt.floor_name,
            o.status,
            o.guest_count,
            o.customer_label,

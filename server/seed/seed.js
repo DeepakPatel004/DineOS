@@ -284,6 +284,11 @@ export const SEED_INGREDIENTS = [
   { name: 'Brewed Tea Mix', baseUnit: 'ml', threshold: '500.000', chdOpening: '1800.000', mohOpening: '1400.000' },
   { name: 'Alphonso Mango', baseUnit: 'g', threshold: '400.000', chdOpening: '1200.000', mohOpening: '950.000' },
   { name: 'Sugar Syrup', baseUnit: 'ml', threshold: '300.000', chdOpening: '1800.000', mohOpening: '1400.000' },
+  { name: 'Lotus Stem', baseUnit: 'g', threshold: '300.000', chdOpening: '1200.000', mohOpening: '1000.000' },
+  { name: 'Sweet Chilli Glaze', baseUnit: 'ml', threshold: '200.000', chdOpening: '900.000', mohOpening: '800.000' },
+  { name: 'Herb Rice', baseUnit: 'g', threshold: '500.000', chdOpening: '3000.000', mohOpening: '2800.000' },
+  { name: 'Club Soda', baseUnit: 'ml', threshold: '600.000', chdOpening: '4000.000', mohOpening: '3500.000' },
+  { name: 'Grated Parmesan', baseUnit: 'g', threshold: '150.000', chdOpening: '800.000', mohOpening: '750.000' },
 ];
 
 export const SEED_RECIPES = [
@@ -429,6 +434,57 @@ export const SEED_RECIPES = [
       { ingredient: 'Brewed Tea Mix', quantity: '220.000' },
       { ingredient: 'Sugar Syrup', quantity: '20.000' },
       { ingredient: 'Lemon Juice', quantity: '10.000' },
+    ],
+  },
+  {
+    itemName: 'Peri Peri Chicken Wrap',
+    components: [
+      { ingredient: 'Tortilla Wrap', quantity: '1.000' },
+      { ingredient: 'Smoked Chicken', quantity: '100.000' },
+      { ingredient: 'Bell Peppers', quantity: '40.000' },
+      { ingredient: 'Red Onion', quantity: '30.000' },
+    ],
+  },
+  {
+    itemName: 'Creamy Alfredo Fusilli',
+    components: [
+      { ingredient: 'Penne Pasta', quantity: '150.000' },
+      { ingredient: 'Alfredo Cream', quantity: '90.000' },
+      { ingredient: 'Garlic Butter', quantity: '20.000' },
+      { ingredient: 'Grated Parmesan', quantity: '25.000' },
+    ],
+  },
+  {
+    itemName: 'Herb Grilled Chicken Bowl',
+    components: [
+      { ingredient: 'Herb Rice', quantity: '180.000' },
+      { ingredient: 'Smoked Chicken', quantity: '120.000' },
+      { ingredient: 'Bell Peppers', quantity: '50.000' },
+      { ingredient: 'Sweet Corn', quantity: '40.000' },
+    ],
+  },
+  {
+    itemName: 'Truffle Parmesan Fries',
+    components: [
+      { ingredient: 'French Fries', quantity: '180.000' },
+      { ingredient: 'Garlic Butter', quantity: '25.000' },
+      { ingredient: 'Grated Parmesan', quantity: '20.000' },
+    ],
+  },
+  {
+    itemName: 'Crispy Lotus Stem',
+    components: [
+      { ingredient: 'Lotus Stem', quantity: '150.000' },
+      { ingredient: 'Sweet Chilli Glaze', quantity: '45.000' },
+      { ingredient: 'Bell Peppers', quantity: '30.000' },
+    ],
+  },
+  {
+    itemName: 'Fresh Lime Soda',
+    components: [
+      { ingredient: 'Lemon Juice', quantity: '25.000' },
+      { ingredient: 'Sugar Syrup', quantity: '20.000' },
+      { ingredient: 'Club Soda', quantity: '200.000' },
     ],
   },
 ];
@@ -646,9 +702,8 @@ export async function seedDatabase(pool, { bcryptRounds = 10 } = {}) {
        FROM UNNEST(
          $1::uuid[], $2::text[], $3::text[], $4::int[], $5::text[], $6::int[], $7::int[], $8::int[], $9::int[]
        ) AS u(outlet_id, table_number, floor_name, seating_capacity, shape, pos_x, pos_y, width, height)
-       ON CONFLICT (outlet_id, table_number) DO UPDATE
-         SET floor_name = EXCLUDED.floor_name,
-             seating_capacity = EXCLUDED.seating_capacity,
+       ON CONFLICT (outlet_id, floor_name, table_number) DO UPDATE
+         SET seating_capacity = EXCLUDED.seating_capacity,
              shape = EXCLUDED.shape,
              pos_x = CASE WHEN dining_table.pos_x = 0 AND dining_table.pos_y = 0 THEN EXCLUDED.pos_x ELSE dining_table.pos_x END,
              pos_y = CASE WHEN dining_table.pos_x = 0 AND dining_table.pos_y = 0 THEN EXCLUDED.pos_y ELSE dining_table.pos_y END,

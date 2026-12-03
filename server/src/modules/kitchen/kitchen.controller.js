@@ -15,6 +15,19 @@ export function createKitchenController(kitchenService) {
       }
     },
 
+    async getPantry(req, res, next) {
+      try {
+        const outletId = req.outletId || req.query.outletId;
+        const pantry = await kitchenService.getPantry({
+          actor: req.user,
+          query: { ...req.query, outletId },
+        });
+        return sendSuccess(res, pantry);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
     async getTicket(req, res, next) {
       try {
         const ticket = await kitchenService.getTicket({

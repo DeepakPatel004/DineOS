@@ -377,5 +377,67 @@ export function createMenuRepo(dbPool) {
         [brandId, outletId, actorUserId, action, entityType, entityId, JSON.stringify(metadata)]
       );
     },
+
+    async getOutletDishStockContext(outletId, brandId) {
+      const [ingResult, recipeResult] = await Promise.all([
+        dbPool.query(
+          `WITH promised AS (
+             SELECT
+               krs.ingredient_id,
+               COALESCE(SUM((kl.quantity - kl.cancelled_quantity) * krs.quantity_per_unit), 0)::numeric(14, 3) AS promised_qty
+             FROM kot k
+             JOIN kot_line kl ON kl.kot_id = k.id
+             JOIN kot_recipe_snapshot krs ON krs.kot_line_id = kl.id
+             WHERE k.outlet_id = $1
+               AND k.status = 'NEW'
+               AND (kl.quantity - kl.cancelled_quantity) > 0
+             GROUP BY krs.ingredient_id
+           ),
+           drafts AS (
+             SELECT
+               rc.ingredient_id,
+               COALESCE(SUM((ol.quantity - ol.submitted_quantity) * rc.quantity_per_unit), 0)::numeric(14, 3) AS draft_qty
+             FROM orders o
+             JOIN order_line ol ON ol.order_id = o.id
+             JOIN recipe_component rc ON rc.menu_item_id = ol.menu_item_id
+             WHERE o.outlet_id = $1
+               AND o.status IN ('DRAFT', 'ACTIVE', 'READY_FOR_BILLING')
+               AND (ol.quantity - ol.submitted_quantity) > 0
+             GROUP BY rc.ingredient_id
+           )
+           SELECT
+             i.id AS ingredient_id,
+             i.name AS ingredient_name,
+             i.base_unit,
+             COALESCE(oib.balance, 0)::numeric(14, 3) AS balance,
+             COALESCE(oib.low_stock_threshold, i.low_stock_threshold)::numeric(14, 3) AS low_stock_threshold,
+             COALESCE(p.promised_qty, 0)::numeric(14, 3) AS promised_qty,
+             COALESCE(d.draft_qty, 0)::numeric(14, 3) AS draft_qty
+           FROM ingredient i
+           LEFT JOIN outlet_inventory_balance oib
+             ON oib.outlet_id = $1 AND oib.ingredient_id = i.id
+           LEFT JOIN promised p ON p.ingredient_id = i.id
+           LEFT JOIN drafts d ON d.ingredient_id = i.id
+           WHERE i.brand_id = $2 AND i.is_active = TRUE`,
+          [outletId, brandId]
+        ),
+        dbPool.query(
+          `SELECT
+             rc.menu_item_id,
+             rc.ingredient_id,
+             rc.quantity_per_unit
+           FROM recipe_component rc
+           JOIN ingredient i ON i.id = rc.ingredient_id
+           WHERE rc.brand_id = $1 AND i.is_active = TRUE
+           ORDER BY i.name ASC`,
+          [brandId]
+        ),
+      ]);
+
+      return {
+        ingredientRows: ingResult.rows,
+        recipeRows: recipeResult.rows,
+      };
+    },
   };
 }

@@ -78,17 +78,36 @@ export function createInventoryRepo(dbPool) {
               WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
              '{}'::jsonb
            ) AS outlet_thresholds,
-           COALESCE(
-             (SELECT jsonb_object_agg(o.id::text, oib.low_stock_threshold)
-                FILTER (WHERE oib.low_stock_threshold IS NOT NULL)
-              FROM outlet o
-              JOIN outlet_inventory_balance oib
-                ON oib.outlet_id = o.id AND oib.ingredient_id = i.id
-              WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
-             '{}'::jsonb
-           ) AS outlet_threshold_overrides
-         FROM ingredient i
-         WHERE ${filters.join(' AND ')}
+            COALESCE(
+              (SELECT jsonb_object_agg(o.id::text, oib.low_stock_threshold)
+                 FILTER (WHERE oib.low_stock_threshold IS NOT NULL)
+               FROM outlet o
+               JOIN outlet_inventory_balance oib
+                 ON oib.outlet_id = o.id AND oib.ingredient_id = i.id
+               WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
+              '{}'::jsonb
+            ) AS outlet_threshold_overrides,
+            COALESCE(
+              (SELECT jsonb_object_agg(o.id::text, COALESCE(q.promised_qty, 0))
+               FROM outlet o
+               LEFT JOIN (
+                 SELECT
+                   k.outlet_id,
+                   krs.ingredient_id,
+                   SUM((kl.quantity - kl.cancelled_quantity) * krs.quantity_per_unit) AS promised_qty
+                 FROM kot_recipe_snapshot krs
+                 JOIN kot_line kl ON kl.id = krs.kot_line_id
+                 JOIN kot k ON k.id = kl.kot_id
+                 WHERE k.status = 'NEW'
+                   AND k.stock_posted_at IS NULL
+                   AND (kl.quantity - kl.cancelled_quantity) > 0
+                 GROUP BY k.outlet_id, krs.ingredient_id
+               ) q ON q.outlet_id = o.id AND q.ingredient_id = i.id
+               WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
+              '{}'::jsonb
+            ) AS outlet_queued
+          FROM ingredient i
+          WHERE ${filters.join(' AND ')}
          ORDER BY i.name ASC`,
         params
       );
@@ -133,7 +152,26 @@ export function createInventoryRepo(dbPool) {
                 ON oib.outlet_id = o.id AND oib.ingredient_id = i.id
               WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
              '{}'::jsonb
-           ) AS outlet_threshold_overrides
+           ) AS outlet_threshold_overrides,
+           COALESCE(
+             (SELECT jsonb_object_agg(o.id::text, COALESCE(q.promised_qty, 0))
+              FROM outlet o
+              LEFT JOIN (
+                SELECT
+                  k.outlet_id,
+                  krs.ingredient_id,
+                  SUM((kl.quantity - kl.cancelled_quantity) * krs.quantity_per_unit) AS promised_qty
+                FROM kot_recipe_snapshot krs
+                JOIN kot_line kl ON kl.id = krs.kot_line_id
+                JOIN kot k ON k.id = kl.kot_id
+                WHERE k.status = 'NEW'
+                  AND k.stock_posted_at IS NULL
+                  AND (kl.quantity - kl.cancelled_quantity) > 0
+                GROUP BY k.outlet_id, krs.ingredient_id
+              ) q ON q.outlet_id = o.id AND q.ingredient_id = i.id
+              WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
+             '{}'::jsonb
+           ) AS outlet_queued
          FROM ingredient i
          WHERE i.id = $1 AND i.brand_id = $2`,
         [ingredientId, brandId]
@@ -177,6 +215,28 @@ export function createInventoryRepo(dbPool) {
          ON CONFLICT (outlet_id, ingredient_id) DO NOTHING`,
         [ingredientId, outletIds]
       );
+    },
+
+    async findIngredientRecipeUsage(client, ingredientId) {
+      const { rows } = await client.query(
+        `SELECT mi.id, mi.name
+         FROM recipe_component rc
+         JOIN menu_item mi ON mi.id = rc.menu_item_id
+         WHERE rc.ingredient_id = $1
+         ORDER BY mi.name ASC`,
+        [ingredientId]
+      );
+      return rows;
+    },
+
+    async hasIngredientMovements(client, ingredientId) {
+      const { rows } = await client.query(
+        `SELECT EXISTS (
+           SELECT 1 FROM inventory_movement WHERE ingredient_id = $1
+         ) AS used`,
+        [ingredientId]
+      );
+      return Boolean(rows[0]?.used);
     },
 
     async updateIngredient(client, ingredientId, brandId, fields) {
@@ -298,42 +358,63 @@ export function createInventoryRepo(dbPool) {
 
       if (outletId) {
         params.push(outletId);
-        filters.push(`im.outlet_id = $${params.length}`);
+        filters.push(`b.outlet_id = $${params.length}`);
       }
       if (ingredientId) {
         params.push(ingredientId);
-        filters.push(`im.ingredient_id = $${params.length}`);
+        filters.push(`b.ingredient_id = $${params.length}`);
       }
       if (movementType) {
         params.push(movementType);
-        filters.push(`im.movement_type = $${params.length}`);
+        filters.push(`b.movement_type = $${params.length}`);
       }
 
       params.push(limit);
       const { rows } = await db.query(
-        `SELECT
-           im.id,
-           im.outlet_id,
+        `WITH balances AS (
+           SELECT
+             im.id,
+             im.outlet_id,
+             im.ingredient_id,
+             im.movement_type,
+             im.quantity_delta,
+             im.reason,
+             im.kot_id,
+             im.cancellation_id,
+             im.created_by,
+             im.created_at,
+             SUM(im.quantity_delta) OVER (
+               PARTITION BY im.outlet_id, im.ingredient_id
+               ORDER BY im.created_at ASC, im.id ASC
+             ) AS balance_after
+           FROM inventory_movement im
+           JOIN outlet ob ON ob.id = im.outlet_id
+           WHERE ob.brand_id = $1
+         )
+         SELECT
+           b.id,
+           b.outlet_id,
            o.name AS outlet_name,
            o.code AS outlet_code,
-           im.ingredient_id,
+           b.ingredient_id,
            i.name AS ingredient_name,
            i.base_unit,
-           im.movement_type,
-           im.quantity_delta,
-           im.reason,
-           im.kot_id,
+           b.movement_type,
+           b.quantity_delta,
+           b.balance_after,
+           b.reason,
+           b.kot_id,
            k.kot_number,
-           im.cancellation_id,
+           b.cancellation_id,
            COALESCE(u.full_name, 'System') AS actor_name,
-           im.created_at
-         FROM inventory_movement im
-         JOIN outlet o ON o.id = im.outlet_id
-         JOIN ingredient i ON i.id = im.ingredient_id
-         LEFT JOIN kot k ON k.id = im.kot_id
-         LEFT JOIN app_user u ON u.id = im.created_by
+           b.created_at
+         FROM balances b
+         JOIN outlet o ON o.id = b.outlet_id
+         JOIN ingredient i ON i.id = b.ingredient_id
+         LEFT JOIN kot k ON k.id = b.kot_id
+         LEFT JOIN app_user u ON u.id = b.created_by
          WHERE ${filters.join(' AND ')}
-         ORDER BY im.created_at DESC, im.id DESC
+         ORDER BY b.created_at DESC, b.id DESC
          LIMIT $${params.length}`,
         params
       );

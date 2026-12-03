@@ -149,7 +149,7 @@ export function createUsersRepo(dbPool) {
       );
     },
 
-    async listAuditLogs(brandId, { outletId, action, limit = 50 }) {
+    async listAuditLogs(brandId, { outletId, action, range = 'ALL', limit = 50 }) {
       const params = [brandId];
       const filters = ['al.brand_id = $1'];
 
@@ -160,6 +160,24 @@ export function createUsersRepo(dbPool) {
       if (action) {
         params.push(action);
         filters.push(`al.action = $${params.length}`);
+      }
+      if (range === 'TODAY') {
+        filters.push(
+          `al.created_at >= (DATE_TRUNC('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`
+        );
+      } else if (range === 'YESTERDAY') {
+        filters.push(
+          `al.created_at >= (DATE_TRUNC('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' - INTERVAL '1 day')
+           AND al.created_at < (DATE_TRUNC('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`
+        );
+      } else if (range === 'LAST_7_DAYS') {
+        filters.push(
+          `al.created_at >= (DATE_TRUNC('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' - INTERVAL '6 days')`
+        );
+      } else if (range === 'LAST_30_DAYS') {
+        filters.push(
+          `al.created_at >= (DATE_TRUNC('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' - INTERVAL '29 days')`
+        );
       }
 
       params.push(limit);

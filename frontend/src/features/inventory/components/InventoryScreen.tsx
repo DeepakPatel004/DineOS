@@ -181,9 +181,12 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   const getThresholdForOutlet = (ing: Ingredient, outletId: string): number =>
     ing.outletThresholds?.[outletId] ?? ing.lowStockThreshold;
 
+  const getFreeForOutlet = (ing: Ingredient, outletId: string): number =>
+    Math.max(0, Number(((ing.outletBalances[outletId] ?? 0) - (ing.outletQueued?.[outletId] ?? 0)).toFixed(3)));
+
   const lowStockCount = useMemo(() => {
     return ingredients.filter((ing) =>
-      displayedOutlets.some((o) => (ing.outletBalances[o.id] ?? 0) <= getThresholdForOutlet(ing, o.id)),
+      displayedOutlets.some((o) => getFreeForOutlet(ing, o.id) <= getThresholdForOutlet(ing, o.id)),
     ).length;
   }, [ingredients, displayedOutlets]);
 
@@ -191,7 +194,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     const q = search.trim().toLowerCase();
     return ingredients.filter((ing) => {
       const hasLow = displayedOutlets.some(
-        (o) => (ing.outletBalances[o.id] ?? 0) <= getThresholdForOutlet(ing, o.id),
+        (o) => getFreeForOutlet(ing, o.id) <= getThresholdForOutlet(ing, o.id),
       );
       if (onlyLowStock && !hasLow) return false;
       if (q && !ing.name.toLowerCase().includes(q)) return false;
@@ -735,17 +738,24 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                       {/* Separate Stock Column per Restaurant */}
                       {displayedOutlets.map((o) => {
                         const bal = ing.outletBalances[o.id] ?? 0;
+                        const queued = ing.outletQueued?.[o.id] ?? 0;
+                        const netFree = getFreeForOutlet(ing, o.id);
                         const outletThreshold = getThresholdForOutlet(ing, o.id);
                         const isOverridden =
                           ing.outletThresholdOverrides?.[o.id] !== undefined ||
                           outletThreshold !== ing.lowStockThreshold;
-                        const isZero = bal <= 0;
-                        const isLow = bal <= outletThreshold;
+                        const isZero = netFree <= 0;
+                        const isLow = netFree <= outletThreshold;
                         return (
                           <td key={o.id} className="px-4 py-2.5 text-right">
                             <div className="font-mono text-sm font-semibold text-[#202124] tabular-nums whitespace-nowrap">
                               {bal.toLocaleString('en-IN')} {ing.baseUnit}
                             </div>
+                            {queued > 0 && (
+                              <div className="font-mono text-[10px] font-medium text-[#B96C08] tabular-nums whitespace-nowrap">
+                                Queued −{queued.toLocaleString('en-IN')} · Free {netFree.toLocaleString('en-IN')} {ing.baseUnit}
+                              </div>
+                            )}
                             <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1">
                               <button
                                 type="button"
@@ -916,12 +926,15 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  handleUpdateRecipeQty(
-                                    comp.ingredientId,
-                                    Math.max(1, comp.quantityPerUnit - (ing.baseUnit === 'piece' ? 1 : 10)),
-                                  )
-                                }
+                                onClick={() => {
+                                  const step = ing.baseUnit === 'piece' ? 0.5 : 10;
+                                  const next =
+                                    comp.quantityPerUnit <= step
+                                      ? Math.max(0.001, Number((comp.quantityPerUnit / 2).toFixed(3)))
+                                      : Number((comp.quantityPerUnit - step).toFixed(3));
+                                  handleUpdateRecipeQty(comp.ingredientId, next);
+                                }}
+                                aria-label={`Decrease ${ing.name} quantity`}
                                 className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] text-[#202124] transition-all hover:bg-[#ECEEF2] active:scale-[0.95]"
                               >
                                 <Minus className="h-4 w-4" />
@@ -929,7 +942,8 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                               <div className="flex h-10 items-center gap-1 rounded-lg border border-[#E5E7EB] px-2.5">
                                 <input
                                   type="number"
-                                  min={1}
+                                  min={0.001}
+                                  step="any"
                                   value={comp.quantityPerUnit}
                                   onChange={(e) =>
                                     handleUpdateRecipeQty(
@@ -943,12 +957,14 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                               </div>
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => {
+                                  const step = ing.baseUnit === 'piece' ? 1 : 10;
                                   handleUpdateRecipeQty(
                                     comp.ingredientId,
-                                    comp.quantityPerUnit + (ing.baseUnit === 'piece' ? 1 : 10),
-                                  )
-                                }
+                                    Number((comp.quantityPerUnit + step).toFixed(3)),
+                                  );
+                                }}
+                                aria-label={`Increase ${ing.name} quantity`}
                                 className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] text-[#202124] transition-all hover:bg-[#ECEEF2] active:scale-[0.95]"
                               >
                                 <Plus className="h-4 w-4" />

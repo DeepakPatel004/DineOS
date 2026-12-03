@@ -7,6 +7,8 @@ import {
   Boxes,
   Building2,
   Calendar,
+  ChefHat,
+  Clock,
   CreditCard,
   Edit3,
   History,
@@ -15,6 +17,7 @@ import {
   Receipt,
   Shield,
   Trash2,
+  TrendingUp,
   UserPlus,
   Users,
   X,
@@ -25,6 +28,7 @@ import type {
   FloorZone,
   Outlet,
   PaymentMethod,
+  StaffPerformanceEntry,
   StaffUser,
   UserRole,
 } from '@/src/features/operations/types/operations.types';
@@ -48,6 +52,7 @@ interface DashboardScreenProps {
 type DashboardTab = 'overview' | 'outlets' | 'staff' | 'settings';
 type DateRangeFilter = 'TODAY' | 'YESTERDAY' | 'LAST_7_DAYS' | 'ALL';
 type AuditCategoryFilter = 'ALL' | AuditLogEntry['category'];
+type AuditRangeFilter = 'TODAY' | 'LAST_7_DAYS' | 'LAST_30_DAYS' | 'ALL';
 
 const ROLE_META: Record<UserRole, {label: string; badgeClass: string}> = {
   SUPER_ADMIN: {
@@ -118,6 +123,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [historyOutletFilter, setHistoryOutletFilter] = useState<'ALL' | string>('ALL');
   const [historyCategoryFilter, setHistoryCategoryFilter] = useState<AuditCategoryFilter>('ALL');
   const [historyScopeMode, setHistoryScopeMode] = useState<'IMPORTANT' | 'ALL'>('IMPORTANT');
+  const [historyRange, setHistoryRange] = useState<AuditRangeFilter>('TODAY');
+
+  // Employee Performance State
+  const [staffViewMode, setStaffViewMode] = useState<'accounts' | 'performance'>('accounts');
+  const [perfOutletScope, setPerfOutletScope] = useState<'ALL' | string>('ALL');
+  const [perfRange, setPerfRange] = useState<DateRangeFilter>('TODAY');
 
   // Edit Staff Modal State
   const [editingStaff, setEditingStaff] = useState<StaffUser | null>(null);
@@ -156,10 +167,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   });
 
   const auditLogsQuery = useQuery({
-    queryKey: ['dashboard-audit-logs', historyOutletFilter],
-    queryFn: () => liveApi.listAuditLogs({outletId: historyOutletFilter, limit: 150}),
+    queryKey: ['dashboard-audit-logs', historyOutletFilter, historyRange],
+    queryFn: () => liveApi.listAuditLogs({outletId: historyOutletFilter, range: historyRange, limit: 150}),
     staleTime: 10_000,
     refetchInterval: 15_000,
+  });
+
+  const staffPerfQuery = useQuery<StaffPerformanceEntry[]>({
+    queryKey: ['dashboard-staff-performance', perfOutletScope, perfRange],
+    queryFn: () => liveApi.getStaffPerformance(perfOutletScope, perfRange),
+    staleTime: 10_000,
+    refetchInterval: 20_000,
   });
 
   useEffect(() => {
@@ -168,6 +186,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       void auditLogsQuery.refetch();
       void brandOutletsQuery.refetch();
       void usersQuery.refetch();
+      void staffPerfQuery.refetch();
     }
   }, [revision]);
 
@@ -1015,8 +1034,311 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
       )}
 
-      {/* TAB 3: STAFF DIRECTORY */}
+      {/* TAB 3: STAFF DIRECTORY & EMPLOYEE PERFORMANCE */}
       {activeTab === 'staff' && (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E5E7EB] bg-[#FAFAFB] px-4 py-2 lg:px-5">
+            <div className="inline-flex h-10 items-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] p-0.5">
+              <button
+                type="button"
+                onClick={() => setStaffViewMode('accounts')}
+                className={`inline-flex h-full items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
+                  staffViewMode === 'accounts'
+                    ? 'bg-white text-[#202124] shadow-2xs'
+                    : 'text-[#737780] hover:text-[#202124]'
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                Staff Accounts ({staffList.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStaffViewMode('performance')}
+                className={`inline-flex h-full items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors ${
+                  staffViewMode === 'performance'
+                    ? 'bg-[#202124] text-white'
+                    : 'text-[#737780] hover:text-[#202124]'
+                }`}
+              >
+                <TrendingUp className="h-3.5 w-3.5" />
+                Performance &amp; Speed
+              </button>
+            </div>
+
+            {staffViewMode === 'performance' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Filter employee performance by outlet"
+                  value={perfOutletScope}
+                  onChange={(e) => setPerfOutletScope(e.target.value)}
+                  className="h-9 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#202124] focus:border-[#E85D35] focus:outline-none"
+                >
+                  <option value="ALL">All Outlets</option>
+                  {outlets.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="inline-flex h-9 items-center rounded-lg border border-[#E5E7EB] bg-white p-0.5">
+                  {(
+                    [
+                      {id: 'TODAY', label: 'Today'},
+                      {id: 'YESTERDAY', label: 'Yesterday'},
+                      {id: 'LAST_7_DAYS', label: '7 Days'},
+                      {id: 'ALL', label: 'All'},
+                    ] as Array<{id: DateRangeFilter; label: string}>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPerfRange(opt.id)}
+                      className={`h-full rounded-md px-2.5 text-xs font-medium transition-colors ${
+                        perfRange === opt.id
+                          ? 'bg-[#202124] text-white'
+                          : 'text-[#737780] hover:text-[#202124]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {staffViewMode === 'performance' ? (
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 lg:px-5 dine-scroll">
+              {(() => {
+                const perfRows = staffPerfQuery.data ?? [];
+                const serviceStaff = perfRows.filter(
+                  (r) =>
+                    r.role === 'OUTLET_STAFF' ||
+                    r.ordersOpened > 0 ||
+                    r.paymentsCollected > 0 ||
+                    r.kotsSubmitted > 0,
+                );
+                const kitchenStaff = perfRows.filter(
+                  (r) => r.role === 'KITCHEN_STAFF' || r.kotsStarted > 0 || r.kotsCompleted > 0,
+                );
+                const totalClosed = serviceStaff.reduce((s, r) => s + r.ordersClosed, 0);
+                const totalKotsDone = kitchenStaff.reduce((s, r) => s + r.kotsCompleted, 0);
+                const validPrepTimes = kitchenStaff.filter((r) => r.avgPrepMinutes !== null);
+                const avgTeamPrep =
+                  validPrepTimes.length > 0
+                    ? (
+                        validPrepTimes.reduce((s, r) => s + (r.avgPrepMinutes ?? 0), 0) /
+                        validPrepTimes.length
+                      ).toFixed(1)
+                    : null;
+                const totalCancellations = perfRows.reduce((s, r) => s + r.cancellationsCount, 0);
+
+                return (
+                  <div className="space-y-4">
+                    {/* Summary KPIs */}
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                      <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
+                          Orders Closed
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-bold text-[#202124] tabular-nums">
+                          {totalClosed}
+                        </div>
+                        <div className="mt-0.5 text-xs text-[#737780]">By service staff</div>
+                      </div>
+                      <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
+                          KOTs Completed
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-bold text-[#1E8E5A] tabular-nums">
+                          {totalKotsDone}
+                        </div>
+                        <div className="mt-0.5 text-xs text-[#737780]">Marked Ready in kitchen</div>
+                      </div>
+                      <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
+                          Avg Cook Speed
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-bold text-[#202124] tabular-nums">
+                          {avgTeamPrep !== null ? `${avgTeamPrep}m` : '—'}
+                        </div>
+                        <div className="mt-0.5 text-xs text-[#737780]">Start Preparing &rarr; Ready</div>
+                      </div>
+                      <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
+                          Item Cancellations
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-bold text-[#E85D35] tabular-nums">
+                          {totalCancellations}
+                        </div>
+                        <div className="mt-0.5 text-xs text-[#737780]">Submitted items voided</div>
+                      </div>
+                    </div>
+
+                    {/* Service & Cashier Activity */}
+                    <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-[family-name:var(--font-display)] text-sm font-bold text-[#202124]">
+                          POS &amp; Floor Staff Productivity
+                        </h3>
+                        <Users className="h-4 w-4 text-[#737780]" />
+                      </div>
+                      <div className="mt-3 overflow-x-auto rounded-lg border border-[#E5E7EB]">
+                        <table className="w-full min-w-[700px] border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-[#E5E7EB] bg-[#F5F6F8] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
+                              <th className="px-3.5 py-2.5">Staff Member</th>
+                              <th className="px-3.5 py-2.5">Outlets</th>
+                              <th className="px-3.5 py-2.5 text-right">Orders Opened / Closed</th>
+                              <th className="px-3.5 py-2.5 text-right">Live Open</th>
+                              <th className="px-3.5 py-2.5 text-right">Sales Handled</th>
+                              <th className="px-3.5 py-2.5 text-right">Payments Collected</th>
+                              <th className="px-3.5 py-2.5 text-right">KOTs Fired</th>
+                              <th className="px-3.5 py-2.5 text-right">Cancels</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#E5E7EB]">
+                            {serviceStaff.length === 0 ? (
+                              <tr>
+                                <td colSpan={8} className="px-4 py-6 text-center text-[#737780]">
+                                  No POS order activity recorded in this window.
+                                </td>
+                              </tr>
+                            ) : (
+                              serviceStaff.map((s) => (
+                                <tr key={s.userId} className="hover:bg-[#FAFAFB]">
+                                  <td className="px-3.5 py-2.5">
+                                    <div className="font-semibold text-[#202124]">{s.fullName}</div>
+                                    <div className="text-[11px] text-[#737780]">
+                                      {ROLE_META[s.role]?.label ?? s.role}
+                                    </div>
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-[#737780]">
+                                    {s.role === 'BRAND_ADMIN'
+                                      ? 'All Outlets'
+                                      : s.assignedOutlets.join(', ') || '—'}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-[#202124]">
+                                    <span className="font-semibold">{s.ordersClosed}</span>{' '}
+                                    <span className="text-[#737780]">/ {s.ordersOpened}</span>
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-[#E85D35]">
+                                    {s.activeOpenOrders}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums text-[#202124]">
+                                    {formatINR(s.revenueHandled)}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-[#1E8E5A]">
+                                    {formatINR(s.paymentsCollected)}{' '}
+                                    <span className="text-[10px] text-[#737780]">({s.paymentCount})</span>
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-[#202124]">
+                                    {s.kotsSubmitted}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                                    {s.cancellationsCount > 0 ? (
+                                      <span className="rounded border border-[#F5C3B3] bg-[#FFF4F0] px-1.5 py-0.5 font-semibold text-[#B84220]">
+                                        {s.cancellationsCount} ({s.cancelledQty})
+                                      </span>
+                                    ) : (
+                                      <span className="text-[#9AA0A6]">0</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* Kitchen Chef Throughput & SLA */}
+                    <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-[family-name:var(--font-display)] text-sm font-bold text-[#202124]">
+                          Kitchen Chef Speed &amp; SLA
+                        </h3>
+                        <ChefHat className="h-4 w-4 text-[#E85D35]" />
+                      </div>
+                      <div className="mt-3 overflow-x-auto rounded-lg border border-[#E5E7EB]">
+                        <table className="w-full min-w-[660px] border-collapse text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-[#E5E7EB] bg-[#F5F6F8] text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
+                              <th className="px-3.5 py-2.5">Chef / Kitchen Member</th>
+                              <th className="px-3.5 py-2.5">Outlets</th>
+                              <th className="px-3.5 py-2.5 text-right">Started</th>
+                              <th className="px-3.5 py-2.5 text-right">Completed</th>
+                              <th className="px-3.5 py-2.5 text-right">Dishes Cooked</th>
+                              <th className="px-3.5 py-2.5 text-right">Queue Pickup</th>
+                              <th className="px-3.5 py-2.5 text-right">Cook Time</th>
+                              <th className="px-3.5 py-2.5 text-right">&le; 15m SLA</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#E5E7EB]">
+                            {kitchenStaff.length === 0 ? (
+                              <tr>
+                                <td colSpan={8} className="px-4 py-6 text-center text-[#737780]">
+                                  No kitchen preparation activity recorded in this window.
+                                </td>
+                              </tr>
+                            ) : (
+                              kitchenStaff.map((k) => (
+                                <tr key={k.userId} className="hover:bg-[#FAFAFB]">
+                                  <td className="px-3.5 py-2.5">
+                                    <div className="font-semibold text-[#202124]">{k.fullName}</div>
+                                    <div className="text-[11px] text-[#737780]">{k.email}</div>
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-[#737780]">
+                                    {k.assignedOutlets.join(', ') || '—'}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-[#202124]">
+                                    {k.kotsStarted}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono font-bold tabular-nums text-[#1E8E5A]">
+                                    {k.kotsCompleted}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums text-[#202124]">
+                                    {k.itemsPrepared}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono tabular-nums text-[#737780]">
+                                    {k.avgPickupMinutes !== null ? `${k.avgPickupMinutes}m` : '—'}
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums text-[#202124]">
+                                    <span className="inline-flex items-center gap-1">
+                                      <Clock className="h-3 w-3 text-[#737780]" />
+                                      {k.avgPrepMinutes !== null ? `${k.avgPrepMinutes}m` : '—'}
+                                    </span>
+                                  </td>
+                                  <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                                    {k.onTimeRate !== null ? (
+                                      <span
+                                        className={`rounded border px-2 py-0.5 text-[11px] font-bold ${
+                                          k.onTimeRate >= 80
+                                            ? 'border-[#B7E4CC] bg-[#F4FBF7] text-[#156D44]'
+                                            : k.onTimeRate >= 50
+                                              ? 'border-[#F6D79A] bg-[#FFF9ED] text-[#B96C08]'
+                                              : 'border-[#F5C3B3] bg-[#FFF4F0] text-[#B84220]'
+                                        }`}
+                                      >
+                                        {k.onTimeRate}%
+                                      </span>
+                                    ) : (
+                                      <span className="text-[#9AA0A6]">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto dine-scroll md:flex-row md:overflow-hidden">
           {/* Left: Staff Roster */}
           <div className="min-w-0 flex-1 px-4 py-3.5 md:overflow-y-auto lg:px-5 dine-scroll">
@@ -1263,6 +1585,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </form>
           </div>
         </div>
+          )}
+        </div>
       )}
 
       {/* TAB 4: TAX & ACTIVITY HISTORY */}
@@ -1284,6 +1608,30 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex h-10 items-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] p-0.5">
+                    {(
+                      [
+                        {id: 'TODAY', label: 'Today'},
+                        {id: 'LAST_7_DAYS', label: '7 Days'},
+                        {id: 'LAST_30_DAYS', label: '30 Days'},
+                        {id: 'ALL', label: 'All'},
+                      ] as Array<{id: AuditRangeFilter; label: string}>
+                    ).map((win) => (
+                      <button
+                        key={win.id}
+                        type="button"
+                        onClick={() => setHistoryRange(win.id)}
+                        className={`h-full rounded-md px-2.5 text-xs font-semibold transition-colors ${
+                          historyRange === win.id
+                            ? 'bg-white text-[#202124] shadow-2xs'
+                            : 'text-[#737780] hover:text-[#202124]'
+                        }`}
+                      >
+                        {win.label}
+                      </button>
+                    ))}
+                  </div>
+
                   <div className="inline-flex h-10 items-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] p-0.5">
                     <button
                       type="button"

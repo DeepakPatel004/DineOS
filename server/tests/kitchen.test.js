@@ -320,4 +320,111 @@ describe.skipIf(!hasTestDb)('Phase 5 — Kitchen Display System (KOT), Stock Ded
     expect(invRec.rows).toHaveLength(0);
     expect(ordRec.rows).toHaveLength(0);
   });
+
+  it('exposes outlet-isolated Kitchen Pantry balances & portion capacity with zero financial prices and filters LIVE queue', async () => {
+    const pantryRes = await request(app)
+      .get('/api/kitchen/pantry')
+      .set('Authorization', `Bearer ${mohKitchenToken}`);
+    expect(pantryRes.status).toBe(200);
+    expect(pantryRes.body.data.outletId).toBe(mohOutletId);
+    const cheese = pantryRes.body.data.ingredients.find((i) => i.name === 'Mozzarella Cheese');
+    expect(cheese).toBeDefined();
+    expect(cheese.balance).toBe(1500);
+    expect(cheese.availableAfterQueue).toBe(1500);
+
+    const pizzaDish = pantryRes.body.data.dishes.find((d) => d.name === 'Margherita Pizza');
+    expect(pizzaDish).toBeDefined();
+    expect(pizzaDish.maxPortionsAfterQueue).toBe(6); // 1500g / 250g per pizza
+
+    const serializedPantry = JSON.stringify(pantryRes.body.data);
+    expect(serializedPantry).not.toContain('basePrice');
+    expect(serializedPantry).not.toContain('unitPrice');
+    expect(serializedPantry).not.toContain('payableAmount');
+
+    // Cross-outlet pantry lookup returns 404
+    const crossPantry = await request(app)
+      .get(`/api/outlets/${chdOutletId}/kitchen/pantry`)
+      .set('Authorization', `Bearer ${mohKitchenToken}`);
+    expect(crossPantry.status).toBe(404);
+
+    // LIVE window query succeeds
+    const liveQueue = await request(app)
+      .get('/api/kitchen/tickets?window=LIVE')
+      .set('Authorization', `Bearer ${chdKitchenToken}`);
+    expect(liveQueue.status).toBe(200);
+    expect(Array.isArray(liveQueue.body.data)).toBe(true);
+  });
+
+  it('retains READY tickets in LIVE queue past 30 minutes until bill is paid and order closes', async () => {
+    const orderRes = await request(app)
+      .post(`/api/outlets/${mohOutletId}/orders`)
+      .set('Authorization', `Bearer ${mohStaffToken}`)
+      .send({
+        orderType: 'TAKEAWAY',
+        customerLabel: 'Ready Stay Guest',
+        items: [{ menuItemId: margheritaId, quantity: 1 }],
+      });
+    expect(orderRes.status).toBe(201);
+    const orderId = orderRes.body.data.id;
+
+    const sendRes = await request(app)
+      .post(`/api/orders/${orderId}/send-to-kitchen`)
+      .set('Authorization', `Bearer ${mohStaffToken}`)
+      .set('Idempotency-Key', 'kot-ready-live-stay')
+      .send({ enforceStockCheck: true });
+    expect(sendRes.status).toBe(201);
+    const kotId = sendRes.body.data.kot.id;
+
+    await request(app)
+      .patch(`/api/kitchen/tickets/${kotId}/status`)
+      .set('Authorization', `Bearer ${mohKitchenToken}`)
+      .send({ status: 'PREPARING' });
+    await request(app)
+      .patch(`/api/kitchen/tickets/${kotId}/status`)
+      .set('Authorization', `Bearer ${mohKitchenToken}`)
+      .send({ status: 'READY' });
+
+    // Simulate ticket marked READY 4 hours ago while guest still hasn't paid
+    await pool.query("UPDATE kot SET ready_at = NOW() - INTERVAL '4 hours' WHERE id = $1", [kotId]);
+
+    const liveBeforePay = await request(app)
+      .get('/api/kitchen/tickets?window=LIVE')
+      .set('Authorization', `Bearer ${mohKitchenToken}`);
+    expect(liveBeforePay.status).toBe(200);
+    expect(liveBeforePay.body.data.some((t) => t.id === kotId)).toBe(true);
+
+    // Generate bill & settle payment -> closes order
+    const billRes = await request(app)
+      .post(`/api/orders/${orderId}/bill`)
+      .set('Authorization', `Bearer ${mohStaffToken}`)
+      .send({});
+    expect(billRes.status).toBe(200);
+    const payable = Number(billRes.body.data.bill.payableAmount);
+
+    const payRes = await request(app)
+      .post(`/api/orders/${orderId}/payments`)
+      .set('Authorization', `Bearer ${mohStaffToken}`)
+      .set('Idempotency-Key', 'pay-ready-live-stay')
+      .send({ method: 'CASH', amount: payable });
+    expect(payRes.status).toBe(201);
+
+    const closeRes = await request(app)
+      .post(`/api/orders/${orderId}/close`)
+      .set('Authorization', `Bearer ${mohStaffToken}`);
+    expect(closeRes.status).toBe(200);
+    expect(closeRes.body.data.status).toBe('CLOSED');
+
+    // Immediately after bill settlement & order closure, READY ticket clears from LIVE queue but remains in TODAY history
+    const liveAfterClose = await request(app)
+      .get('/api/kitchen/tickets?window=LIVE')
+      .set('Authorization', `Bearer ${mohKitchenToken}`);
+    expect(liveAfterClose.status).toBe(200);
+    expect(liveAfterClose.body.data.some((t) => t.id === kotId)).toBe(false);
+
+    const todayHistory = await request(app)
+      .get('/api/kitchen/tickets?window=TODAY')
+      .set('Authorization', `Bearer ${mohKitchenToken}`);
+    expect(todayHistory.status).toBe(200);
+    expect(todayHistory.body.data.some((t) => t.id === kotId)).toBe(true);
+  });
 });

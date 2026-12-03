@@ -19,6 +19,11 @@ const listTicketsQuerySchema = z.object({
   outletId: z.string().uuid().optional(),
   status: z.enum(['NEW', 'PREPARING', 'READY', 'CANCELLED']).optional(),
   includeCancelled: boolQueryDefaultTrue,
+  window: z.enum(['LIVE', 'TODAY', 'LAST_7_DAYS', 'LAST_30_DAYS', 'ALL']).optional(),
+});
+
+const pantryQuerySchema = z.object({
+  outletId: z.string().uuid().optional(),
 });
 
 const ticketIdParamsSchema = z.object({
@@ -48,6 +53,12 @@ export function createKitchenRouter({ env, dbPool }) {
     controller.listTickets
   );
   router.get(
+    '/pantry',
+    requireRole('BRAND_ADMIN', 'KITCHEN_STAFF', 'OUTLET_STAFF'),
+    validate({ query: pantryQuerySchema }),
+    controller.getPantry
+  );
+  router.get(
     '/tickets/:ticketId',
     requireRole('BRAND_ADMIN', 'KITCHEN_STAFF', 'OUTLET_STAFF'),
     validate({ params: ticketIdParamsSchema }),
@@ -74,6 +85,7 @@ export function createOutletKitchenRouter({ env, dbPool }) {
   );
 
   router.get('/tickets', validate({ query: listTicketsQuerySchema }), controller.listTickets);
+  router.get('/pantry', controller.getPantry);
 
   return router;
 }

@@ -306,9 +306,11 @@ export function createTablesService({ tablesRepo, dbPool }) {
         }
 
         const cleanNumber = input.tableNumber.trim();
-        const existingSameNumber = await tablesRepo.findTableByOutletAndNumber(
+        const cleanFloor = input.floorName.trim();
+        const existingSameNumber = await tablesRepo.findTableByOutletFloorAndNumber(
           client,
           outletId,
+          cleanFloor,
           cleanNumber
         );
         if (existingSameNumber && existingSameNumber.is_active) {
@@ -323,7 +325,7 @@ export function createTablesService({ tablesRepo, dbPool }) {
           if (existingSameNumber && !existingSameNumber.is_active) {
             inserted = await tablesRepo.updateTable(client, existingSameNumber.id, {
               tableNumber: cleanNumber,
-              floorName: input.floorName,
+              floorName: cleanFloor,
               seatingCapacity: input.seatingCapacity,
               shape: input.shape,
               posX,
@@ -336,7 +338,7 @@ export function createTablesService({ tablesRepo, dbPool }) {
             inserted = await tablesRepo.insertTable(client, {
               outletId,
               tableNumber: cleanNumber,
-              floorName: input.floorName,
+              floorName: cleanFloor,
               seatingCapacity: input.seatingCapacity,
               shape: input.shape,
               posX,
@@ -350,7 +352,7 @@ export function createTablesService({ tablesRepo, dbPool }) {
           if (err.code === '23505') {
             throw conflict(
               'TABLE_NUMBER_EXISTS',
-              `Table ${cleanNumber} already exists in this outlet.`
+              `Table ${cleanNumber} already exists on "${cleanFloor}" in this outlet.`
             );
           }
           throw err;
@@ -442,12 +444,18 @@ export function createTablesService({ tablesRepo, dbPool }) {
           ...(shapeOrCapChanged && input.height === undefined ? { height: shapeDefaults.height } : {}),
         };
 
-        if (input.tableNumber && input.tableNumber.trim().toLowerCase() !== existing.table_number.toLowerCase()) {
-          const cleanTarget = input.tableNumber.trim();
-          const conflictRow = await tablesRepo.findTableByOutletAndNumber(
+        const targetFloor = (input.floorName ?? existing.floor_name).trim();
+        const targetNumber = (input.tableNumber ?? existing.table_number).trim();
+        const movingIdentity =
+          targetFloor.toLowerCase() !== existing.floor_name.toLowerCase() ||
+          targetNumber.toLowerCase() !== existing.table_number.toLowerCase();
+
+        if (movingIdentity) {
+          const conflictRow = await tablesRepo.findTableByOutletFloorAndNumber(
             client,
             existing.outlet_id,
-            cleanTarget
+            targetFloor,
+            targetNumber
           );
           if (conflictRow && conflictRow.id !== tableId) {
             if (conflictRow.is_active) {
@@ -468,7 +476,7 @@ export function createTablesService({ tablesRepo, dbPool }) {
           if (err.code === '23505') {
             throw conflict(
               'TABLE_NUMBER_EXISTS',
-              `Table ${input.tableNumber} already exists in this outlet.`
+              `Table ${targetNumber} already exists on "${targetFloor}" in this outlet.`
             );
           }
           throw err;

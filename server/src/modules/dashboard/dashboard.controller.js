@@ -34,5 +34,17 @@ export function createDashboardController(dashboardService) {
         next(err);
       }
     },
+
+    async getStaffPerformance(req, res, next) {
+      try {
+        const staff = await dashboardService.getStaffPerformance({
+          actor: req.user,
+          query: req.query,
+        });
+        sendSuccess(res, { staff });
+      } catch (err) {
+        next(err);
+      }
+    },
   };
 }

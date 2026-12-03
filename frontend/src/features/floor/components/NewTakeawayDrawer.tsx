@@ -1,4 +1,5 @@
 import React, {useState} from 'react';
+import {AnimatePresence, motion} from 'motion/react';
 import {Loader2, ShoppingBag, X} from 'lucide-react';
 import {formatTimeIST} from '@/src/utils/format';
 import type {DataSourceMode, Outlet, TakeawayOrderResult} from '../types/floor.types';
@@ -26,8 +27,6 @@ export const NewTakeawayDrawer: React.FC<NewTakeawayDrawerProps> = ({
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
 
-  if (!isOpen) return null;
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
@@ -44,17 +43,29 @@ export const NewTakeawayDrawer: React.FC<NewTakeawayDrawerProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex justify-end bg-[#202124]/30"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="takeaway-drawer-title"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-[380px] flex-col border-l border-[#E5E7EB] bg-white shadow-xl"
-      >
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="takeaway-backdrop"
+          initial={{opacity: 0}}
+          animate={{opacity: 1}}
+          exit={{opacity: 0}}
+          transition={{duration: 0.16}}
+          className="fixed inset-0 z-40 flex justify-end bg-[#202124]/30"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="takeaway-drawer-title"
+          onClick={onClose}
+        >
+          <motion.div
+            key="takeaway-panel"
+            initial={{x: 32, opacity: 0.9}}
+            animate={{x: 0, opacity: 1}}
+            exit={{x: 32, opacity: 0}}
+            transition={{duration: 0.18, ease: [0.16, 1, 0.3, 1]}}
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-full w-full max-w-[380px] flex-col border-l border-[#E5E7EB] bg-white shadow-xl"
+          >
         <div className="flex items-start justify-between border-b border-[#E5E7EB] px-5 py-4">
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#FFF4F0] text-[#E85D35]">
@@ -178,7 +189,9 @@ export const NewTakeawayDrawer: React.FC<NewTakeawayDrawerProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

@@ -75,14 +75,18 @@ const addItemSchema = z.object({
   menuItemId: z.string().uuid(),
   quantity: z.coerce.number().int().positive(),
   notes: z.string().trim().max(300).default(''),
+  enforceStockCheck: z.boolean().optional(),
 });
 
 const updateItemSchema = z
   .object({
     quantity: z.coerce.number().int().positive().optional(),
     notes: z.string().trim().max(300).optional(),
+    enforceStockCheck: z.boolean().optional(),
   })
-  .refine((d) => Object.keys(d).length > 0, { message: 'At least one field must be provided.' });
+  .refine((d) => d.quantity !== undefined || d.notes !== undefined, {
+    message: 'At least one field must be provided.',
+  });
 
 const cancelItemSchema = z.object({
   quantity: z.coerce.number().int().positive(),

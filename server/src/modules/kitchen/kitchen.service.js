@@ -17,7 +17,9 @@ function mapTicket(row) {
     orderId: row.order_id,
     orderNumber: row.order_number,
     orderType: row.order_type,
+    orderStatus: row.order_status || null,
     tableNumber: row.table_number || null,
+    floorName: row.floor_name || null,
     customerLabel: row.customer_label || null,
     status: row.status,
     stockDeducted: Boolean(row.stock_posted_at),
@@ -57,9 +59,136 @@ export function createKitchenService({ kitchenRepo, dbPool }) {
         outletIds: targetOutletIds,
         status: query.status,
         includeCancelled: query.includeCancelled,
+        window: query.window || null,
       });
 
       return rows.map(mapTicket);
+    },
+
+    async getPantry({ actor, query = {} }) {
+      const targetOutletId = query.outletId || actor.accessibleOutletIds[0];
+      if (!targetOutletId || !actor.accessibleOutletIds.includes(targetOutletId)) {
+        throw notFound('Outlet not found.');
+      }
+
+      const snapshot = await kitchenRepo.getOutletPantrySnapshot(dbPool, targetOutletId);
+      if (!snapshot) {
+        throw notFound('Outlet not found.');
+      }
+
+      const ingMap = new Map();
+      const ingredients = snapshot.ingredientRows.map((row) => {
+        const balance = Number(row.balance);
+        const promised = Number(row.promised_in_new_kots);
+        const draftReserved = Number(row.draft_reserved_qty);
+        const threshold = Number(row.low_stock_threshold);
+        const availableAfterQueue = Math.max(0, Number((balance - promised).toFixed(3)));
+        const entry = {
+          ingredientId: row.ingredient_id,
+          name: row.ingredient_name,
+          baseUnit: row.base_unit,
+          balance,
+          promisedInNewKots: promised,
+          draftReservedQty: draftReserved,
+          availableAfterQueue,
+          lowStockThreshold: threshold,
+          isOutOfStock: balance <= 0 || availableAfterQueue <= 0,
+          isLowStock: availableAfterQueue <= threshold,
+          usedInDishes: [],
+        };
+        ingMap.set(row.ingredient_id, entry);
+        return entry;
+      });
+
+      const dishMap = new Map();
+      for (const row of snapshot.dishRows) {
+        if (!dishMap.has(row.menu_item_id)) {
+          dishMap.set(row.menu_item_id, {
+            menuItemId: row.menu_item_id,
+            name: row.dish_name,
+            categoryName: row.category_name,
+            isOrderable: Boolean(row.is_orderable),
+            components: [],
+          });
+        }
+        const dish = dishMap.get(row.menu_item_id);
+        if (row.ingredient_id) {
+          const ingInfo = ingMap.get(row.ingredient_id);
+          const qtyPerUnit = Number(row.quantity_per_unit);
+          if (ingInfo) {
+            ingInfo.usedInDishes.push({
+              menuItemId: row.menu_item_id,
+              name: row.dish_name,
+              quantityPerUnit: qtyPerUnit,
+            });
+          }
+          dish.components.push({
+            ingredientId: row.ingredient_id,
+            ingredientName: row.ingredient_name,
+            baseUnit: row.base_unit,
+            quantityPerUnit: qtyPerUnit,
+            onHandBalance: ingInfo ? ingInfo.balance : 0,
+            availableAfterQueue: ingInfo ? ingInfo.availableAfterQueue : 0,
+            lowStockThreshold: ingInfo ? ingInfo.lowStockThreshold : 0,
+          });
+        }
+      }
+
+      const dishes = Array.from(dishMap.values()).map((dish) => {
+        if (dish.components.length === 0) {
+          return {
+            ...dish,
+            maxPortionsFromBalance: null,
+            maxPortionsAfterQueue: null,
+            limitingIngredient: null,
+            isOutOfStock: false,
+            isLowStock: false,
+          };
+        }
+
+        let minBalancePortions = Infinity;
+        let minQueuePortions = Infinity;
+        let limitingIngredient = null;
+        let anyLow = false;
+
+        for (const comp of dish.components) {
+          const fromBal = Math.floor(comp.onHandBalance / comp.quantityPerUnit);
+          const afterQueue = Math.floor(comp.availableAfterQueue / comp.quantityPerUnit);
+          if (fromBal < minBalancePortions) {
+            minBalancePortions = fromBal;
+          }
+          if (afterQueue < minQueuePortions) {
+            minQueuePortions = afterQueue;
+            limitingIngredient = {
+              ingredientId: comp.ingredientId,
+              ingredientName: comp.ingredientName,
+              baseUnit: comp.baseUnit,
+              availableAfterQueue: comp.availableAfterQueue,
+              quantityPerUnit: comp.quantityPerUnit,
+            };
+          }
+          if (comp.availableAfterQueue <= comp.lowStockThreshold || comp.availableAfterQueue - comp.quantityPerUnit <= comp.lowStockThreshold) {
+            anyLow = true;
+          }
+        }
+
+        return {
+          ...dish,
+          maxPortionsFromBalance: Number.isFinite(minBalancePortions) ? Math.max(0, minBalancePortions) : null,
+          maxPortionsAfterQueue: Number.isFinite(minQueuePortions) ? Math.max(0, minQueuePortions) : null,
+          limitingIngredient,
+          isOutOfStock: Number.isFinite(minQueuePortions) ? minQueuePortions <= 0 : false,
+          isLowStock: anyLow || (Number.isFinite(minQueuePortions) && minQueuePortions <= 3),
+        };
+      });
+
+      return {
+        outletId: snapshot.outlet.id,
+        outletName: snapshot.outlet.name,
+        outletCode: snapshot.outlet.code,
+        ingredients,
+        dishes,
+      };
     },
 
     async getTicket({ actor, ticketId }) {
