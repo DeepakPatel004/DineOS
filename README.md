@@ -1,120 +1,164 @@
 # DineOS — Multi-Outlet Restaurant POS, KDS, Inventory & Billing
 
-Full-stack restaurant POS, Kitchen Display System (KDS), recipe-based inventory ledger, and billing system built for **Urban Fork** across **Chandigarh (`CHD`)** and **Mohali (`MOH`)** outlets.
+Full-stack, tablet-first restaurant POS, floor & table management, Kitchen Display System (KDS), recipe-driven stock ledger, and billing system built for **Urban Fork** across **Chandigarh (`CHD`)** and **Mohali (`MOH`)**.
+
+---
 
 ## Tech Stack
 
-- **Backend:** Node.js (ES Modules), Express.js, `pg` (parameterized PostgreSQL queries), Zod, JWT (`jsonwebtoken`), `bcrypt`, `decimal.js`, Vitest + Supertest
-- **Database:** PostgreSQL 13+ (tested on Neon PostgreSQL 18) with SQL migrations (`001`–`008`), triggers, partial unique indexes, and reconciliation views
-- **Frontend:** React + Vite, TypeScript, Tailwind CSS, TanStack Query, Lucide Icons, PWA (`vite-plugin-pwa`)
+- **Frontend (`frontend/`):** React 19, TypeScript, Vite (`--port=3000`, PWA via `vite-plugin-pwa`), Tailwind CSS v4, TanStack Query, Motion (`motion/react`), Lucide Icons
+- **Backend (`server/`):** Node.js (`>=20`, ES Modules), Express 4, `pg` (parameterized SQL queries & row-locked transactions), Zod, JWT (`jsonwebtoken`), `bcrypt`, `decimal.js`
+- **Database (`server/migrations/`):** PostgreSQL 15+ (`001`–`015` ordered SQL migrations, state-machine triggers, partial unique indexes, reconciliation views)
+- **Testing (`server/tests/`):** Vitest + Supertest (`10` test suites, `59` integration & concurrency tests)
 
-## Project Structure
+---
 
-```text
-server/
-  migrations/                  # Ordered PostgreSQL SQL migrations (001_... to 008_...)
-  seed/                        # Idempotent seed & reset script (seed/seed.js)
-  src/
-    app.js                     # Express application factory & middleware
-    server.js                  # HTTP server bootstrap & graceful shutdown
-    config/env.js              # Zod-validated environment configuration
-    common/
-      auth/                    # JWT signing/verification + role & outlet-isolation middleware
-      db/                      # pg Pool, Neon SSL support, transactions, migration runner
-      errors/                  # AppError & centralized PostgreSQL guard error mapping
-      http/                    # Consistent JSON response wrapper
-      idempotency/             # Row-locked idempotency helper (SEND_TO_KITCHEN, PAYMENT)
-      middleware/              # Request logger, Zod validator, login rate limiter
-      money/                   # decimal.js ROUND_HALF_UP arithmetic
-      storage/                 # Dish image URL/upload storage abstraction
-    modules/
-      health/                  # GET /api/health
-      auth/                    # Login, logout, me, server-side lock PIN verify/update
-      outlets/                 # Outlet-scoped details & user listings
-      users/                   # Brand Admin user management & audit logs
-      menu/                    # Global categories/items, images, per-outlet availability
-      tables/                  # Floors, derived occupancy, bounds & overlap-checked layout
-      orders/                  # Dine-in/takeaway orders, snapshots, incremental KOT & cancel
-      kitchen/                 # KDS board, Start Preparing stock deduction, Mark Ready
-      inventory/               # Ingredients, outlet stock, signed ledger, recipes, low-stock
-  tests/                       # Vitest + Supertest integration & concurrency suite
-frontend/                      # Landscape-tablet POS, KDS & Brand Admin React app
+## Quick Start (Local Development)
+
+### Prerequisites
+- **Node.js** `>= 20` and `npm`
+- **PostgreSQL 13+** (or Docker Desktop for the bundled Postgres 15 container)
+
+### 1. Start PostgreSQL
+From the repository root:
+```bash
+docker compose up -d
 ```
+This starts `dineos-postgres` on `localhost:5432` (`user: postgres`, `password: postgres`, `db: dineos`).
 
-## Setup & Running Locally
+> If running integration tests (`npm test`), ensure your test database (`dineos_test`, configured via `TEST_DATABASE_URL`) also exists in PostgreSQL before running tests — tests reset/reseed `TEST_DATABASE_URL`.
 
-### 1. Backend Setup
+### 2. Configure, Migrate & Start Backend (`http://localhost:4000`)
 ```bash
 cd server
 npm install
 cp .env.example .env
 ```
-Configure `server/.env`:
-- `DATABASE_URL` — PostgreSQL connection string (Neon or local PostgreSQL 13+)
-- `TEST_DATABASE_URL` — separate database for automated tests (tests truncate tables)
-- `JWT_SECRET` — random secret of at least 16 characters (32+ recommended)
-- `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` — optional Razorpay test-mode keys (`rzp_test_...`)
-- `DEMO_MODE` — keep `false` outside local demos
 
-Apply migrations & seed demo data:
+Review `server/.env`:
+- `DATABASE_URL` — PostgreSQL connection string (`postgresql://postgres:postgres@localhost:5432/dineos`)
+- `TEST_DATABASE_URL` — separate database used exclusively by Vitest (`postgresql://postgres:postgres@localhost:5432/dineos_test`)
+- `JWT_SECRET` — random secret of at least 16 characters (32+ recommended)
+- `CORS_ORIGIN` — `http://localhost:3000` (frontend dev origin)
+- `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` — optional Razorpay test-mode keys (`rzp_test_...`)
+- `CLOUDINARY_URL` — optional Cloudinary dish image upload config (`cloudinary://api_key:api_secret@cloud_name`)
+
+Apply migrations, seed demo data, and start the backend API:
 ```bash
 npm run migrate
 npm run seed
-# Or rebuild & reseed a non-production database in one command:
-npm run db:reset
-```
-
-Start the backend:
-```bash
 npm run dev
-# Health check: GET http://localhost:4000/api/health
 ```
+Verify backend health at `http://localhost:4000/api/health`.
 
-Run backend automated tests (against `TEST_DATABASE_URL`):
-```bash
-npm test
-```
+> Note: `npm run start` runs `node src/server.js` without auto-restart; use `npm run dev` (`node --watch src/server.js`) during active development.
 
-### 2. Frontend Setup
+### 3. Configure & Start Frontend (`http://localhost:3000`)
+Open a second terminal from the repository root:
 ```bash
 cd frontend
 npm install
+cp .env.example .env
 npm run dev
-# Or typecheck & production build:
-npm run lint
-npm run build
+```
+The app runs at **`http://localhost:3000`** (`vite --port=3000 --host=0.0.0.0`). When `VITE_API_BASE_URL` is left empty in `frontend/.env`, Vite automatically proxies `/api/*` requests to `http://localhost:4000` (`frontend/vite.config.ts`).
+
+---
+
+## Seeded Demo Accounts & Quick Role Switching
+
+Default demo credentials created by `npm run seed` (`server/seed/seed.js`):
+
+| Role | Email | Password | Outlet Scope | Screen Lock PIN |
+| --- | --- | --- | --- | --- |
+| `SUPER_ADMIN` | `superadmin@urbanfork.in` | `SuperAdmin@2026` | Chandigarh & Mohali + Role Switcher | — |
+| `BRAND_ADMIN` | `admin@urbanfork.in` | `DineOS@2026` | Brand-wide (Chandigarh & Mohali) | — |
+| `OUTLET_STAFF` | `staff.chd@urbanfork.in` | `DineOS@2026` | Chandigarh (`CHD`) only | `1111` |
+| `KITCHEN_STAFF` | `kitchen.chd@urbanfork.in` | `DineOS@2026` | Chandigarh (`CHD`) only | `2222` |
+| `OUTLET_STAFF` | `staff.moh@urbanfork.in` | `DineOS@2026` | Mohali (`MOH`) only | `3333` |
+| `KITCHEN_STAFF` | `kitchen.moh@urbanfork.in` | `DineOS@2026` | Mohali (`MOH`) only | `4444` |
+
+> Tip: Sign in as `superadmin@urbanfork.in` to use the built-in **Switch Role** drawer across POS, Kitchen, and Brand Admin accounts directly in the browser, or open multiple browser windows to test multi-staff concurrency simultaneously.
+
+---
+
+## Key Capabilities & Operational Guarantees
+
+- **Interactive Floor & Layout Management:**
+  - Drag-and-drop floor plan (`FloorScreen` / `TableLayout`) with bounds & 20px chair-clearance overlap checks, per-shape seating multiples (`round`, `square`, `booth`, `rectangle`), floor-scoped table numbers (`UNIQUE (outlet_id, floor_name, table_number)` via migration `015`), dine-in table locking (`409 TABLE_OCCUPIED`), and takeaway orders.
+- **POS Ordering & Billing Lifecycle:**
+  - Incremental KOT creation (`Idempotency-Key` protected), unsubmitted draft edits & full draft clear, unready KOT item cancellations with reason, empty takeaway deletion, item/category percentage discounts scoped brand-wide or per outlet, Admin-only bill discounts, split `CASH` / `UPI` / Razorpay payments, and bill freeze protection once payment begins (`409 BILL_FROZEN`).
+  - **KOT & Price/Recipe Immutability:** `order_line` snapshots price, GST rate, and dish name while `kot_recipe_snapshot` freezes ingredient quantities at KOT submission time; post-KOT menu, price, discount, or recipe changes never alter previously submitted KOTs. Adding more portions after sending a KOT or after a menu update creates a new line at the current live price.
+- **Kitchen Display System (KDS) & Kitchen Pantry:**
+  - Strict zero-pricing kitchen view (`NEW`, `PREPARING`, `READY` rails + `History` window filters) where `READY` tickets remain visible until the order bill is paid and closed (`o.status = 'CLOSED'`).
+  - Live **Pantry** drawer showing ingredient on-hand stock, `NEW` KOT reservations, and remaining portion capacity per active dish.
+- **Recipe-Driven Inventory & Concurrency Control:**
+  - All `33` seeded ingredients and `23` default dish recipes sync across **Admin Menu**, **Admin Stock -> Recipes**, **Kitchen Pantry**, and **POS Menu**.
+  - `Send to Kitchen` (`enforceStockCheck: true`) and draft item additions serialize via deterministic PostgreSQL `FOR UPDATE` locks on `outlet_inventory_balance` against `balance - promised_in_new_kots`, preventing multi-account overselling.
+  - Stock is deducted atomically once when a KOT transitions `NEW -> PREPARING`, reversed via `CANCEL_REVERSAL` if a `PREPARING` item is cancelled before `READY`, and threshold alerts can be configured per outlet or globally.
+- **Multi-Account Isolation & Live Session Sync:**
+  - Cross-outlet access returns `404`; admin deactivation/outlet reassignment invalidates auth cache immediately and logs out open idle/active client sessions cleanly while preserving existing orders & KOTs for outlet peers to complete.
+
+---
+
+## Project Structure
+
+```text
+server/
+  migrations/                  # Ordered PostgreSQL SQL migrations (001–015)
+  seed/                        # Idempotent seed & reset script (seed.js)
+  src/
+    app.js                     # Express application factory & API router mounting
+    server.js                  # HTTP server bootstrap & graceful shutdown
+    config/env.js              # Zod-validated environment configuration
+    common/                    # Auth middleware, pg pool/migrations, AppError, idempotency, money, Cloudinary storage
+    modules/
+      health/                  # GET /api/health
+      auth/                    # Login, logout, /me, role impersonation switcher, lock PIN verify/update
+      outlets/                 # Outlet CRUD & outlet-scoped metadata
+      users/                   # Staff CRUD, outlet assignments, safe deactivation, audit logs
+      menu/                    # Categories, items, discounts, Cloudinary uploads, outlet availability & stock check
+      tables/                  # Floors, table layout geometry, derived occupancy & live bill totals
+      orders/                  # Dine-in/takeaway orders, draft mutations, incremental KOT, stock concurrency guard
+      kitchen/                 # Price-free KDS queue, Pantry snapshot, atomic PREPARING deduction & READY updates
+      billing/                 # Tax invoice calculation, order discounts, split Cash/UPI/Razorpay & closure guard
+      inventory/               # Ingredients, per-outlet thresholds, ledger + balanceAfter, recipes, reconciliation
+      dashboard/               # Brand revenue, top items, payment splits & staff performance metrics
+  tests/                       # Vitest + Supertest integration & multi-account concurrency test suite
+
+frontend/
+  src/
+    App.tsx                    # Session restoration, live session sync, role routing & toast notifications
+    layouts/                   # Tablet-friendly AppShell, TopHeader & responsive Sidebar
+    features/
+      auth/                    # Login screen & Super Admin role switcher
+      floor/                   # Interactive SVG floor canvas, Admin layout editor & table order drawer
+      orders/                  # 3-pane tablet POS menu, cart, KOT cancellation, split billing & Razorpay checkout
+      kitchen/                 # Touch KDS board, sound alerts, urgency indicators & Pantry drawer
+      menu/                    # Brand catalog manager, scoped discounts & inline dish Recipe editor
+      inventory/               # Multi-outlet stock matrix, queued KOT breakdown, ledger & recipe editor
+      dashboard/               # Revenue KPIs, Outlet management, Staff Performance, Staff CRUD & Audit History
 ```
 
-## Seeded Demo Accounts
+---
 
-All seeded demo users use password **`DineOS@2026`** (stored as bcrypt hashes in `app_user`):
+## Scripts Reference
 
-| Role | Email | Assigned Outlets | Lock PIN |
-| --- | --- | --- | --- |
-| `BRAND_ADMIN` | `admin@urbanfork.in` | Chandigarh & Mohali | — |
-| `OUTLET_STAFF` | `staff.chd@urbanfork.in` | Chandigarh (`CHD`) | `1111` |
-| `KITCHEN_STAFF` | `kitchen.chd@urbanfork.in` | Chandigarh (`CHD`) | `2222` |
-| `OUTLET_STAFF` | `staff.moh@urbanfork.in` | Mohali (`MOH`) | `3333` |
-| `KITCHEN_STAFF` | `kitchen.moh@urbanfork.in` | Mohali (`MOH`) | `4444` |
+### Backend (`cd server`)
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start Express API on port `4000` with file watch |
+| `npm start` | Start Express API (`node src/server.js`) |
+| `npm run migrate` | Run pending SQL migrations in `server/migrations/` |
+| `npm run migrate:status` | Inspect applied vs pending SQL migrations |
+| `npm run seed` | Run idempotent database seed (`server/seed/seed.js`) |
+| `npm run db:reset` | Drop/recreate schema, migrate, and reseed (`non-production`) |
+| `npm test` | Run full Vitest + Supertest suite against `TEST_DATABASE_URL` |
 
-## Implemented Backend Progress
-
-- **Phase 0:** Express + Neon `pg` pool, Zod validation, SQL migration runner, `GET /api/health`
-- **Phase 1:** Migrations `001`–`007` (schema, views, state-machine/immutability/concurrency triggers, reconciliation views) + idempotent seed
-- **Phase 2:** Migration `008`, JWT auth, live DB role & `user_outlet` validation, server-side PIN verification, `404` cross-outlet isolation, audit logs
-- **Phase 3:** Global menu, dish image storage abstraction, per-outlet availability, floor zones, derived table occupancy, floor-bounds & overlap-safe table layout
-- **Phase 4:** Race-safe dine-in table acquisition, takeaway orders, price/tax snapshots, incremental KOTs with `Idempotency-Key` & recipe snapshots, submitted cancellations
-- **Phase 5:** KDS board (zero prices exposed), atomic `NEW -> PREPARING` recipe-snapshot stock deduction & insufficient-stock rollback, `CANCEL_REVERSAL` on `PREPARING` cancel, `PREPARING -> READY`
-- **Phase 6:** Ingredients, outlet stock balances (`v_outlet_stock`), signed append-only ledger (`inventory_movement`), low-stock alerts, item recipes, ledger reconciliation
-- **Upcoming:** Phase 7 (Billing, Discounts, Simulated Payments + Razorpay Test Adapter), Phase 8 (Dashboard), Phase 9 (Frontend Live API Integration & Mock Removal)
-
-## Documented Assumptions & Clarifications (Part I)
-
-- Sample `5%` tax rate on seeded menu items is a demo configuration only.
-- Dashboard and sequential counter year boundaries use `Asia/Kolkata` (IST).
-- Cross-outlet access returns `404` rather than `403` so resource existence never leaks.
-- An item must be explicitly switched on per outlet in `outlet_item_availability` (missing row = unavailable in `v_outlet_menu`).
-- Stock is deducted atomically once when a KOT transitions `NEW -> PREPARING` using the submission-time `kot_recipe_snapshot`; cancelling while `PREPARING` posts a positive `CANCEL_REVERSAL` movement.
-- Rate limiting is applied strictly to authentication endpoints (`/api/auth/login`, `/api/auth/verify-pin`) so shared outlet Wi-Fi IPs do not throttle active POS/KDS tablets.
-- Free-tier Neon PostgreSQL databases scale to zero after idle periods; initial requests after inactivity may experience a short cold-start delay (`connectionTimeoutMillis` is set to `30s`).
-- **AI Coding Tools:** Built iteratively with AI engineering assistance for architecture, SQL migrations/triggers, modular Express services, React/SVG floor layout dragging, and Vitest/Supertest verification; all generated code was reviewed and tested directly against PostgreSQL.
+### Frontend (`cd frontend`)
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start Vite dev server on `http://localhost:3000` |
+| `npm run lint` | Run TypeScript typecheck (`tsc --noEmit`) |
+| `npm run build` | Build production bundle (`frontend/dist`) with PWA service worker |
+| `npm run preview` | Preview built frontend locally |
