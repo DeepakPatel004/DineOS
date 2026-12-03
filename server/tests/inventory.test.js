@@ -421,5 +421,16 @@ describe.skipIf(!hasTestDb)('Phase 6 — Inventory Ledger, Low-Stock & Recipes A
     const afterCheese = afterIngs.body.data.find((i) => i.id === cheeseId);
     // Test #3 above updated Margherita Pizza recipe in-place to 150g Mozzarella Cheese per portion
     expect(Number(afterCheese.outletQueued?.[chdOutletId] ?? 0)).toBe(queuedBefore + 150);
+
+    // GET /api/inventory/recipes returns an Array containing seeded dish recipes (matching Kitchen Pantry)
+    const allRecipes = await request(app)
+      .get('/api/inventory/recipes')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(allRecipes.status).toBe(200);
+    expect(Array.isArray(allRecipes.body.data)).toBe(true);
+    expect(allRecipes.body.data.length).toBeGreaterThanOrEqual(23);
+    const wrapRecipe = allRecipes.body.data.find((r) => r.itemName === 'Peri Peri Chicken Wrap');
+    expect(wrapRecipe).toBeDefined();
+    expect(wrapRecipe.components.length).toBeGreaterThanOrEqual(3);
   });
 });

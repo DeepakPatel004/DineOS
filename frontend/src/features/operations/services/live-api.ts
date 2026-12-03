@@ -960,9 +960,13 @@ export const liveApi = {
   },
 
   async listAllRecipes(): Promise<Record<string, RecipeComponent[]>> {
-    const res = await apiClient.get<{recipes: Array<{menuItemId: string; components: any[]}>}>('/api/inventory/recipes');
+    const res = await apiClient.get<
+      | Array<{menuItemId: string; components: any[]}>
+      | {recipes?: Array<{menuItemId: string; components: any[]}>}
+    >('/api/inventory/recipes');
+    const entries = Array.isArray(res) ? res : (res?.recipes ?? []);
     const map: Record<string, RecipeComponent[]> = {};
-    for (const entry of res.recipes ?? []) {
+    for (const entry of entries) {
       map[entry.menuItemId] = (entry.components ?? []).map((c) => ({
         ingredientId: c.ingredientId,
         ingredientName: c.ingredientName,

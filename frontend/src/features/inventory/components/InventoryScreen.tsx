@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {useQuery} from '@tanstack/react-query';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   AlertTriangle,
   BookOpen,
@@ -61,6 +61,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   onMutated,
   onNotify,
 }) => {
+  const queryClient = useQueryClient();
   const effectiveOutlets = useMemo<Outlet[]>(() => outlets, [outlets]);
 
   // 'ALL' shows every restaurant's stock separately side-by-side; or select a single restaurant
@@ -183,6 +184,13 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
   const getFreeForOutlet = (ing: Ingredient, outletId: string): number =>
     Math.max(0, Number(((ing.outletBalances[outletId] ?? 0) - (ing.outletQueued?.[outletId] ?? 0)).toFixed(3)));
+
+  const syncCrossScreenStockQueries = () => {
+    void queryClient.invalidateQueries({queryKey: ['inventory-ingredients']});
+    void queryClient.invalidateQueries({queryKey: ['inventory-recipes']});
+    void queryClient.invalidateQueries({queryKey: ['outlet-menu']});
+    void queryClient.invalidateQueries({queryKey: ['kitchen-pantry']});
+  };
 
   const lowStockCount = useMemo(() => {
     return ingredients.filter((ing) =>
@@ -316,6 +324,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
         appliedCount++;
       }
       await Promise.all([ingredientsQuery.refetch(), ledgerQuery.refetch()]);
+      syncCrossScreenStockQueries();
       onMutated();
       const targetLabel =
         adjustTargetOutlet === 'ALL'
@@ -367,6 +376,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
       });
 
       await Promise.all([ingredientsQuery.refetch(), ledgerQuery.refetch()]);
+      syncCrossScreenStockQueries();
       setIsAddIngredientOpen(false);
       setNewIngName('');
       setNewIngThreshold('300');
@@ -434,6 +444,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
       });
       setThresholdModalIng(null);
       await ingredientsQuery.refetch();
+      syncCrossScreenStockQueries();
       onMutated();
       const customCount = Object.keys(updated.outletThresholdOverrides ?? {}).length;
       onNotify({
@@ -505,6 +516,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
           .map((c) => ({ingredientId: c.ingredientId, quantityPerUnit: c.quantityPerUnit})),
       );
       await recipesQuery.refetch();
+      syncCrossScreenStockQueries();
       setRecipeDirty(false);
       onMutated();
       onNotify({
