@@ -163,37 +163,7 @@ export function createUsersService({ usersRepo, dbPool, env }) {
           throw notFound('User not found.');
         }
 
-        const hasRefs = await usersRepo.hasUserReferences(client, userId);
-        let softDeactivated = hasRefs;
-        if (!hasRefs) {
-          await client.query('SAVEPOINT sp_user_delete');
-          try {
-            await usersRepo.deleteUserHard(client, userId, actor.brandId);
-            await client.query('RELEASE SAVEPOINT sp_user_delete');
-          } catch (err) {
-            await client.query('ROLLBACK TO SAVEPOINT sp_user_delete');
-            if (err.code === '23503') {
-              softDeactivated = true;
-            } else {
-              throw err;
-            }
-          }
-        }
-
-        if (softDeactivated) {
-          await usersRepo.updateUser(client, userId, { isActive: false });
-          await usersRepo.writeAuditLog(client, {
-            brandId: actor.brandId,
-            actorUserId: actor.id,
-            action: 'USER_DEACTIVATED',
-            entityType: 'app_user',
-            entityId: userId,
-            metadata: { fullName: existing.full_name, email: existing.email, softDeleted: true },
-          });
-          invalidateAuthCache(userId);
-          return { id: userId, deleted: false, deactivated: true };
-        }
-
+        await usersRepo.deleteUserHard(client, userId, actor.brandId);
         await usersRepo.writeAuditLog(client, {
           brandId: actor.brandId,
           actorUserId: actor.id,

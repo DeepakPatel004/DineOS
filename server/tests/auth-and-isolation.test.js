@@ -313,18 +313,19 @@ describe.skipIf(!hasTestDb)('Phase 2 — Authentication, Roles & Outlet Isolatio
     expect(kotRes.status).toBe(201);
     const kotId = kotRes.body.data.kot.id;
 
-    // Admin calls delete on temp user -> soft-deactivates without FK error, blocks temp JWT immediately
+    // Admin calls delete on temp user -> permanently deletes user (preserving orders/KOTs via SET NULL) & blocks temp JWT immediately
     const delUserRes = await request(app)
       .delete(`/api/users/${tempUserId}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(delUserRes.status).toBe(200);
-    expect(delUserRes.body.data.deactivated).toBe(true);
+    expect(delUserRes.body.data.deleted).toBe(true);
+    expect(delUserRes.body.data.deactivated).toBe(false);
 
     const blockedTemp = await request(app)
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${tempToken}`);
     expect(blockedTemp.status).toBe(401);
-    expect(blockedTemp.body.error.code).toBe('USER_INACTIVE');
+    expect(blockedTemp.body.error.code).toBe('UNAUTHORIZED');
 
     // Kitchen finishes the ticket and peer outlet staff settles & closes the deactivated waiter's order seamlessly
     const prepRes = await request(app)

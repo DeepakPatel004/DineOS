@@ -119,6 +119,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [editOutletActive, setEditOutletActive] = useState(true);
   const [deleteOutletTarget, setDeleteOutletTarget] = useState<Outlet | null>(null);
   const [deleteStaffTarget, setDeleteStaffTarget] = useState<StaffUser | null>(null);
+  const [isDeletingStaff, setIsDeletingStaff] = useState(false);
 
   // Activity History Filters
   const [historyOutletFilter, setHistoryOutletFilter] = useState<'ALL' | string>('ALL');
@@ -487,18 +488,23 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   };
 
   const handleConfirmDeleteStaff = async () => {
-    if (!deleteStaffTarget) return;
+    if (!deleteStaffTarget || isDeletingStaff) return;
     const target = deleteStaffTarget;
+    setIsDeletingStaff(true);
     try {
       const res = await liveApi.deleteUser(target.id);
       setDeleteStaffTarget(null);
-      await Promise.all([usersQuery.refetch(), auditLogsQuery.refetch()]);
+      await Promise.all([
+        usersQuery.refetch(),
+        auditLogsQuery.refetch(),
+        staffPerfQuery.refetch(),
+      ]);
       onMutated();
       onNotify({
         title: res.deactivated ? `Staff deactivated: ${target.name}` : `Staff deleted: ${target.name}`,
         description: res.deactivated
           ? `${target.email} preserved in historical logs and deactivated.`
-          : `${target.email} has been permanently removed.`,
+          : `${target.email} has been permanently deleted. Past orders and bills remain intact.`,
         tone: 'warning',
       });
     } catch (err) {
@@ -508,6 +514,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         description: err instanceof Error ? err.message : 'Unable to delete staff member.',
         tone: 'error',
       });
+    } finally {
+      setIsDeletingStaff(false);
     }
   };
 
@@ -1981,22 +1989,25 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </div>
             <p className="mt-2 text-xs leading-relaxed text-[#737780]">
               {deleteStaffTarget.roleLabel} ({deleteStaffTarget.email}) will be permanently removed
-              and will no longer be able to sign in.
+              and will no longer be able to sign in. Past orders, KOTs, and bills stay preserved in
+              records.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={isDeletingStaff}
                 onClick={() => setDeleteStaffTarget(null)}
-                className="h-10 rounded-lg border border-[#E5E7EB] px-4 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8]"
+                className="h-10 rounded-lg border border-[#E5E7EB] px-4 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8] disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={isDeletingStaff}
                 onClick={handleConfirmDeleteStaff}
-                className="h-10 rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28]"
+                className="h-10 rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28] disabled:opacity-50"
               >
-                Delete Staff
+                {isDeletingStaff ? 'Deleting...' : 'Delete Staff'}
               </button>
             </div>
           </div>
