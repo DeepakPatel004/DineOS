@@ -26,6 +26,12 @@ function mapIngredient(row) {
   for (const [oid, val] of Object.entries(row.outlet_thresholds || {})) {
     thresholds[oid] = Number(val);
   }
+  const overrides = {};
+  for (const [oid, val] of Object.entries(row.outlet_threshold_overrides || {})) {
+    if (val !== null && val !== undefined) {
+      overrides[oid] = Number(val);
+    }
+  }
   return {
     id: row.id,
     brandId: row.brand_id,
@@ -35,6 +41,7 @@ function mapIngredient(row) {
     isActive: row.is_active,
     outletBalances: balances,
     outletThresholds: thresholds,
+    outletThresholdOverrides: overrides,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -191,12 +198,25 @@ export function createInventoryService({ inventoryRepo, dbPool }) {
         const isOutletScopedThreshold =
           Boolean(input.outletId) && input.lowStockThreshold !== undefined;
 
+        if (Array.isArray(input.outletThresholds) && input.outletThresholds.length > 0) {
+          const validIds = await inventoryRepo.findActiveOutletsInBrand(
+            client,
+            actor.brandId,
+            input.outletThresholds.map((entry) => entry.outletId)
+          );
+          if (validIds.length !== new Set(input.outletThresholds.map((e) => e.outletId)).size) {
+            throw notFound('One or more outlets were not found.');
+          }
+        }
+
         try {
           await inventoryRepo.updateIngredient(client, ingredientId, actor.brandId, {
             name: input.name,
             baseUnit: input.baseUnit,
             lowStockThreshold:
-              !isOutletScopedThreshold && input.lowStockThreshold !== undefined
+              !isOutletScopedThreshold &&
+              input.lowStockThreshold !== undefined &&
+              input.lowStockThreshold !== null
                 ? input.lowStockThreshold.toFixed(3)
                 : undefined,
             isActive: input.isActive,
@@ -209,13 +229,35 @@ export function createInventoryService({ inventoryRepo, dbPool }) {
         }
 
         if (isOutletScopedThreshold) {
-          await inventoryRepo.upsertOutletThreshold(client, {
-            outletId: input.outletId,
-            ingredientId,
-            lowStockThreshold: input.lowStockThreshold.toFixed(3),
-          });
-        } else if (input.lowStockThreshold !== undefined) {
+          if (input.lowStockThreshold === null) {
+            await inventoryRepo.clearOutletThresholdOverrides(client, ingredientId, input.outletId);
+          } else {
+            await inventoryRepo.upsertOutletThreshold(client, {
+              outletId: input.outletId,
+              ingredientId,
+              lowStockThreshold: input.lowStockThreshold.toFixed(3),
+            });
+          }
+        } else if (
+          input.lowStockThreshold !== undefined &&
+          input.lowStockThreshold !== null &&
+          !input.preserveOutletOverrides
+        ) {
           await inventoryRepo.clearOutletThresholdOverrides(client, ingredientId);
+        }
+
+        if (Array.isArray(input.outletThresholds)) {
+          for (const entry of input.outletThresholds) {
+            if (entry.lowStockThreshold === null) {
+              await inventoryRepo.clearOutletThresholdOverrides(client, ingredientId, entry.outletId);
+            } else {
+              await inventoryRepo.upsertOutletThreshold(client, {
+                outletId: entry.outletId,
+                ingredientId,
+                lowStockThreshold: entry.lowStockThreshold.toFixed(3),
+              });
+            }
+          }
         }
 
         await inventoryRepo.writeAuditLog(client, {
@@ -228,7 +270,12 @@ export function createInventoryService({ inventoryRepo, dbPool }) {
           metadata: {
             ingredientName: input.name ?? existing.name,
             lowStockThreshold: input.lowStockThreshold,
-            scope: input.outletId ? 'OUTLET' : 'ALL_OUTLETS',
+            outletThresholdsCount: input.outletThresholds?.length ?? 0,
+            scope: input.outletId
+              ? 'OUTLET'
+              : input.preserveOutletOverrides
+              ? 'DEFAULT_AND_OVERRIDES'
+              : 'ALL_OUTLETS',
             updatedFields: Object.keys(input),
           },
         });

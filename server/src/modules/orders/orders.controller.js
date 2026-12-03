@@ -94,6 +94,18 @@ export function createOrdersController(ordersService) {
       }
     },
 
+    async clearDraftItems(req, res, next) {
+      try {
+        const order = await ordersService.clearDraftItems({
+          actor: req.user,
+          orderId: req.params.orderId,
+        });
+        return sendSuccess(res, order);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
     async sendToKitchen(req, res, next) {
       try {
         const idempotencyKey =

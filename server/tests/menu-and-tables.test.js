@@ -385,4 +385,19 @@ describe.skipIf(!hasTestDb)('Phase 3 — Menu, Dish Image Abstraction, Availabil
     expect(invalidRound.status).toBe(400);
     expect(invalidRound.body.error.code).toBe('INVALID_TABLE_CAPACITY');
   });
+
+  it('creates a new outlet and deletes it cleanly without audit_log foreign-key errors', async () => {
+    const createOutletRes = await request(app)
+      .post('/api/outlets')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Ludhiana Pop-up', city: 'Ludhiana', code: 'LDH' });
+    expect(createOutletRes.status).toBe(201);
+    const outletId = createOutletRes.body.data.id;
+
+    const deleteOutletRes = await request(app)
+      .delete(`/api/outlets/${outletId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(deleteOutletRes.status).toBe(200);
+    expect(deleteOutletRes.body.data.deleted).toBe(true);
+  });
 });

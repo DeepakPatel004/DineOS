@@ -69,7 +69,7 @@ interface FloorScreenProps {
     tableNumber: string;
     capacity: number;
     shape: TableShape;
-  }) => void;
+  }) => Promise<boolean> | void;
   onRemoveTable?: (tableId: string) => void;
   onSetFloorTableCount?: (payload: {floorId: string; targetCount: number}) => void;
   isStartingOrder: boolean;
@@ -78,8 +78,8 @@ interface FloorScreenProps {
   recentTakeaways: TakeawayOrderResult[];
   onStartOrder: (payload: {tableId: string; guestCount: number; notes?: string}) => void;
   onRequestBill: (payload: {tableId: string; orderId: string}) => void;
-  onCreateTakeaway: (payload: {customerLabel: string; phone?: string; notes?: string}) => void;
-  onContinueOrder: (table: FloorTable, intent: 'view' | 'add') => void;
+  onCreateTakeaway: (payload: {customerLabel: string; phone?: string; notes?: string}) => Promise<boolean | void> | void;
+  onContinueOrder: (table: FloorTable, intent: 'view' | 'add' | 'bill') => void;
 }
 
 export const FloorScreen: React.FC<FloorScreenProps> = ({
@@ -427,12 +427,12 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
               <div className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white p-0.5">
                 <button
                   type="button"
-                  disabled={!activeFloor || effectiveTables.length <= 1}
+                  disabled={!activeFloor || tables.length <= 1}
                   onClick={() =>
                     activeFloor &&
                     onSetFloorTableCount?.({
                       floorId: activeFloor.id,
-                      targetCount: effectiveTables.length - 1,
+                      targetCount: tables.length - 1,
                     })
                   }
                   aria-label="Decrease number of tables"
@@ -441,16 +441,16 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
                   <Minus className="h-4 w-4" />
                 </button>
                 <span className="min-w-[36px] text-center font-mono text-sm font-bold text-[#202124] tabular-nums">
-                  {effectiveTables.length}
+                  {tables.length}
                 </span>
                 <button
                   type="button"
-                  disabled={!activeFloor || effectiveTables.length >= 24}
+                  disabled={!activeFloor || tables.length >= 24}
                   onClick={() =>
                     activeFloor &&
                     onSetFloorTableCount?.({
                       floorId: activeFloor.id,
-                      targetCount: effectiveTables.length + 1,
+                      targetCount: tables.length + 1,
                     })
                   }
                   aria-label="Increase number of tables"
@@ -588,10 +588,12 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
                   setDraftTablePreview(null);
                   onUpdateTableLayout?.(payload);
                 }}
-                onCreateTable={(payload) => {
-                  setDraftTablePreview(null);
-                  onAddTable?.(payload);
-                  setIsAddingTable(false);
+                onCreateTable={async (payload) => {
+                  const ok = await onAddTable?.(payload);
+                  if (ok !== false) {
+                    setDraftTablePreview(null);
+                    setIsAddingTable(false);
+                  }
                 }}
                 onRemoveTable={(tableId) => {
                   onRemoveTable?.(tableId);
@@ -706,9 +708,12 @@ export const FloorScreen: React.FC<FloorScreenProps> = ({
           isSubmitting={isCreatingTakeaway}
           recentTakeaways={recentTakeaways}
           onClose={() => setIsTakeawayOpen(false)}
-          onCreateTakeaway={(payload) => {
-            onCreateTakeaway(payload);
-            setIsTakeawayOpen(false);
+          onCreateTakeaway={async (payload) => {
+            const ok = await onCreateTakeaway(payload);
+            if (ok !== false) {
+              setIsTakeawayOpen(false);
+            }
+            return ok;
           }}
         />
       )}

@@ -6,6 +6,18 @@ const uuidSchema = z.string().uuid();
 const AUTH_USER_CACHE_TTL_MS = 5_000;
 const authUserCache = new Map();
 
+export function invalidateAuthCache(userId = null) {
+  if (!userId) {
+    authUserCache.clear();
+    return;
+  }
+  for (const key of authUserCache.keys()) {
+    if (key.startsWith(`${userId}:`)) {
+      authUserCache.delete(key);
+    }
+  }
+}
+
 export function computeInitials(fullName) {
   const clean = (fullName || '').replace(/\(.*?\)/g, '').trim();
   const parts = clean.split(/\s+/).filter(Boolean);

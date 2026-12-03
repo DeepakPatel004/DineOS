@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {QueryClient, QueryClientProvider, useQuery, useQueryClient} from '@tanstack/react-query';
 import {ToastContainer} from './components/ui/StateViews';
 import {LoginScreen} from './features/auth/components/LoginScreen';
@@ -58,7 +58,13 @@ function DineOSWorkspace() {
   const [selectedFloorId, setSelectedFloorId] = useState<string>('');
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [focusedOrderId, setFocusedOrderId] = useState<string | null>(null);
+  const [orderOpenIntent, setOrderOpenIntent] = useState<'view' | 'add' | 'bill'>('view');
+  const [inventoryScopeRequest, setInventoryScopeRequest] = useState<{
+    scope: 'ALL' | string;
+    nonce: number;
+  } | null>(null);
   const [recentTakeaways, setRecentTakeaways] = useState<TakeawayOrderResult[]>([]);
+  const floorBulkBusyRef = useRef(false);
 
   const handleStoreMutated = useCallback(() => {
     setStoreRevision((r) => r + 1);
@@ -71,6 +77,9 @@ function DineOSWorkspace() {
       setCurrentUser(nextUser);
       setSelectedTableId(null);
       setFocusedOrderId(null);
+      setOrderOpenIntent('view');
+      setStatePreview('none');
+      setInventoryScopeRequest(null);
 
       const candidateOutlets =
         preferredOutletIds && preferredOutletIds.length > 0
@@ -94,13 +103,18 @@ function DineOSWorkspace() {
 
     apiClient.setOnUnauthorized(() => {
       if (cancelled) return;
+      void qc.cancelQueries();
+      qc.clear();
       setCurrentUser(null);
       setShowSuperAdminHub(false);
       setSelectedOutletId('');
       setSelectedFloorId('');
       setSelectedTableId(null);
       setFocusedOrderId(null);
-      qc.clear();
+      setOrderOpenIntent('view');
+      setRecentTakeaways([]);
+      setStatePreview('none');
+      setInventoryScopeRequest(null);
     });
 
     const token = apiClient.getAuthToken();
@@ -138,8 +152,9 @@ function DineOSWorkspace() {
 
   const permissions = currentUser ? ROLE_PERMISSIONS[currentUser.role] : ROLE_PERMISSIONS.OUTLET_STAFF;
 
-  // Outlets Query (fetched once authenticated)
-  const outletsQuery = useOutlets(Boolean(currentUser));
+  // Outlets Query (fetched once authenticated and not in Super Admin hub)
+  const workspaceActive = Boolean(currentUser && !showSuperAdminHub);
+  const outletsQuery = useOutlets(workspaceActive);
   const allOutlets = outletsQuery.data ?? [];
 
   const accessibleOutlets = useMemo(() => {
@@ -174,8 +189,9 @@ function DineOSWorkspace() {
   }, [accessibleOutlets, selectedOutletId]);
 
   const effectiveOutletId = activeOutlet?.id ?? '';
+  const queryOutletId = workspaceActive ? effectiveOutletId : '';
 
-  const floorsQuery = useFloors(effectiveOutletId);
+  const floorsQuery = useFloors(queryOutletId);
   const floors = floorsQuery.data ?? [];
 
   useEffect(() => {
@@ -189,11 +205,11 @@ function DineOSWorkspace() {
 
   const isAdminLayoutMode = permissions.canManageTables && !permissions.canOperatePos;
   const tablesQuery = useFloorTables(
-    effectiveOutletId,
-    effectiveFloorId,
+    queryOutletId,
+    workspaceActive ? effectiveFloorId : '',
     isAdminLayoutMode ? false : 10_000,
   );
-  const notificationsQuery = useFloorNotifications(effectiveOutletId);
+  const notificationsQuery = useFloorNotifications(queryOutletId, permissions.canOperatePos);
 
   // Role-specific live notification sources
   const adminLowStockQuery = useQuery({
@@ -210,10 +226,12 @@ function DineOSWorkspace() {
       }));
     },
     enabled: Boolean(
-      currentUser &&
+      workspaceActive &&
+        currentUser &&
         (currentUser.role === 'BRAND_ADMIN' || currentUser.role === 'SUPER_ADMIN'),
     ),
-    staleTime: 20_000,
+    staleTime: 15_000,
+    refetchInterval: 15_000,
   });
 
   // Shares ['kitchen-tickets', effectiveOutletId] cache key with KitchenKdsScreen so zero duplicate polls occur
@@ -221,7 +239,7 @@ function DineOSWorkspace() {
     queryKey: ['kitchen-tickets', effectiveOutletId],
     queryFn: () => liveApi.listKitchenTickets(effectiveOutletId),
     select: (tickets) => liveApi.buildKitchenNotifications(tickets),
-    enabled: Boolean(currentUser && currentUser.role === 'KITCHEN_STAFF' && effectiveOutletId),
+    enabled: Boolean(workspaceActive && currentUser && currentUser.role === 'KITCHEN_STAFF' && effectiveOutletId),
     staleTime: 4_000,
     refetchInterval: 5_000,
   });
@@ -234,7 +252,9 @@ function DineOSWorkspace() {
   const handleAuthenticate = async (email: string, password: string) => {
     try {
       const {user, outlets} = await liveApi.login(email, password);
+      await qc.cancelQueries();
       qc.clear();
+      setRecentTakeaways([]);
       routeUserIntoWorkspace(
         user,
         outlets.map((o) => o.id),
@@ -256,7 +276,9 @@ function DineOSWorkspace() {
 
   const handleImpersonateAccount = async (userId: string) => {
     const {user, outlets} = await liveApi.impersonateUser(userId);
+    await qc.cancelQueries();
     qc.clear();
+    setRecentTakeaways([]);
     routeUserIntoWorkspace(
       user,
       outlets.map((o) => o.id),
@@ -264,7 +286,10 @@ function DineOSWorkspace() {
     setShowSuperAdminHub(false);
     showToast({
       title: `Switched to ${user.name}`,
-      description: `${user.roleLabel} · Direct testing session`,
+      description:
+        user.role === 'SUPER_ADMIN'
+          ? 'Returned to Super Admin session'
+          : `${user.roleLabel} · Direct testing session`,
       tone: 'info',
     });
   };
@@ -305,6 +330,7 @@ function DineOSWorkspace() {
   };
 
   const handleLogout = async () => {
+    await qc.cancelQueries();
     await liveApi.logout();
     qc.clear();
     setCurrentUser(null);
@@ -313,7 +339,10 @@ function DineOSWorkspace() {
     setSelectedFloorId('');
     setSelectedTableId(null);
     setFocusedOrderId(null);
+    setOrderOpenIntent('view');
     setRecentTakeaways([]);
+    setStatePreview('none');
+    setInventoryScopeRequest(null);
     showToast({
       title: 'Signed out',
       description: 'Sign in to open a workspace.',
@@ -381,6 +410,7 @@ function DineOSWorkspace() {
           });
         },
         onError: (err) => {
+          void tablesQuery.refetch();
           showToast({
             title: 'Could not open table',
             description: err instanceof Error ? err.message : 'Unexpected error starting order.',
@@ -420,49 +450,47 @@ function DineOSWorkspace() {
     );
   };
 
-  const handleCreateTakeaway = (payload: {
+  const handleCreateTakeaway = async (payload: {
     customerLabel: string;
     phone?: string;
     notes?: string;
-  }) => {
-    if (!permissions.canOperatePos) return;
+  }): Promise<boolean> => {
+    if (!permissions.canOperatePos) return false;
     if (!effectiveOutletId) {
       showToast({
         title: 'No outlet selected',
         description: 'Select an outlet first.',
         tone: 'error',
       });
-      return;
+      return false;
     }
 
-    createTakeawayMutation.mutate(
-      {
+    try {
+      const result = await createTakeawayMutation.mutateAsync({
         outletId: effectiveOutletId,
         customerLabel: payload.customerLabel,
         phone: payload.phone,
         notes: payload.notes,
-      },
-      {
-        onSuccess: (result) => {
-          setRecentTakeaways((prev) => [result, ...prev]);
-          handleStoreMutated();
-          setFocusedOrderId(result.id);
-          setActiveNav('orders');
-          showToast({
-            title: `Takeaway ${result.orderNumber} opened in POS`,
-            description: `Add dishes for ${result.customerLabel} and send to kitchen.`,
-            tone: 'success',
-          });
-        },
-        onError: (err) => {
-          showToast({
-            title: 'Could not create takeaway',
-            description: err instanceof Error ? err.message : 'Takeaway API request failed.',
-            tone: 'error',
-          });
-        },
-      },
-    );
+      });
+      setRecentTakeaways((prev) => [result, ...prev]);
+      handleStoreMutated();
+      setFocusedOrderId(result.id);
+      setOrderOpenIntent('add');
+      setActiveNav('orders');
+      showToast({
+        title: `Takeaway ${result.orderNumber} opened in POS`,
+        description: `Add dishes for ${result.customerLabel} and send to kitchen.`,
+        tone: 'success',
+      });
+      return true;
+    } catch (err) {
+      showToast({
+        title: 'Could not create takeaway',
+        description: err instanceof Error ? err.message : 'Takeaway API request failed.',
+        tone: 'error',
+      });
+      return false;
+    }
   };
 
   const handleNotificationSelect = (notice: FloorNotification) => {
@@ -470,6 +498,7 @@ function DineOSWorkspace() {
       if (notice.outletId && permissions.canSwitchOutlet) {
         setSelectedOutletId(notice.outletId);
       }
+      setInventoryScopeRequest({scope: notice.outletId ?? 'ALL', nonce: Date.now()});
       setActiveNav('inventory');
       return;
     }
@@ -482,9 +511,10 @@ function DineOSWorkspace() {
     }
   };
 
-  const handleContinueOrder = (table: FloorTable) => {
+  const handleContinueOrder = (table: FloorTable, intent: 'view' | 'add' | 'bill' = 'view') => {
     if (!permissions.canOperatePos) return;
     setFocusedOrderId(table.activeOrder?.id ?? null);
+    setOrderOpenIntent(intent);
     setActiveNav('orders');
   };
 
@@ -544,13 +574,14 @@ function DineOSWorkspace() {
   };
 
   const handleSetFloorTableCount = async (payload: {floorId: string; targetCount: number}) => {
-    if (!effectiveOutletId || !permissions.canManageTables) return;
+    if (!effectiveOutletId || !permissions.canManageTables || floorBulkBusyRef.current) return;
     const floor = floors.find((f) => f.id === payload.floorId);
     const floorName = floor?.name ?? 'Main Dining';
     const currentTables = tablesQuery.data ?? [];
     const currentCount = currentTables.length;
     if (payload.targetCount === currentCount || payload.targetCount < 1) return;
 
+    floorBulkBusyRef.current = true;
     try {
       if (payload.targetCount > currentCount) {
         const allOutletTables = await liveApi.listAllOutletTables(effectiveOutletId);
@@ -598,11 +629,14 @@ function DineOSWorkspace() {
         tone: 'success',
       });
     } catch (err) {
+      handleStoreMutated();
       showToast({
         title: 'Could not change table count',
         description: err instanceof Error ? err.message : 'Unable to adjust number of tables.',
         tone: 'error',
       });
+    } finally {
+      floorBulkBusyRef.current = false;
     }
   };
 
@@ -611,8 +645,8 @@ function DineOSWorkspace() {
     tableNumber: string;
     capacity: number;
     shape: TableShape;
-  }) => {
-    if (!effectiveOutletId || !permissions.canManageTables) return;
+  }): Promise<boolean> => {
+    if (!effectiveOutletId || !permissions.canManageTables) return false;
     const floorName = floors.find((f) => f.id === payload.floorId)?.name ?? 'Main Dining';
     try {
       const created = await liveApi.createTable(effectiveOutletId, {
@@ -628,12 +662,14 @@ function DineOSWorkspace() {
         description: `${created.capacity} seats added to floor layout.`,
         tone: 'success',
       });
+      return true;
     } catch (err) {
       showToast({
         title: 'Could not add table',
         description: err instanceof Error ? err.message : 'Unable to create table.',
         tone: 'error',
       });
+      return false;
     }
   };
 
@@ -696,6 +732,7 @@ function DineOSWorkspace() {
         tone: 'success',
       });
     } catch (err) {
+      handleStoreMutated();
       showToast({
         title: 'Could not add floor',
         description: err instanceof Error ? err.message : 'Unable to create floor.',
@@ -775,7 +812,7 @@ function DineOSWorkspace() {
 
   const roleNotifications = useMemo<FloorNotification[]>(() => {
     if (!currentUser) return [];
-    if (currentUser.role === 'BRAND_ADMIN') {
+    if (currentUser.role === 'BRAND_ADMIN' || currentUser.role === 'SUPER_ADMIN') {
       return adminLowStockQuery.data ?? [];
     }
     if (currentUser.role === 'KITCHEN_STAFF') {
@@ -885,11 +922,13 @@ function DineOSWorkspace() {
             outletName={activeOutlet?.name ?? 'Outlet'}
             currentUser={currentUser}
             initialOrderId={focusedOrderId}
+            initialIntent={orderOpenIntent}
             revision={storeRevision}
             onMutated={handleStoreMutated}
             onNotify={showToast}
             onReturnToFloor={() => {
               setFocusedOrderId(null);
+              setOrderOpenIntent('view');
               setActiveNav('floor');
             }}
           />
@@ -921,6 +960,7 @@ function DineOSWorkspace() {
             outletId={effectiveOutletId}
             outletName={activeOutlet?.name ?? 'Outlet'}
             outlets={accessibleOutlets}
+            requestedScope={inventoryScopeRequest}
             onSelectOutlet={handleSelectOutlet}
             currentUser={currentUser}
             revision={storeRevision}
@@ -940,11 +980,13 @@ function DineOSWorkspace() {
               if (targetOutletId) {
                 setSelectedOutletId(targetOutletId);
               }
+              setInventoryScopeRequest({scope: targetOutletId ?? 'ALL', nonce: Date.now()});
               setActiveNav('inventory');
             }}
             onJumpToFloor={(targetOutletId, targetFloorId) => {
               setSelectedOutletId(targetOutletId);
               setSelectedFloorId(targetFloorId);
+              setSelectedTableId(null);
               setActiveNav('floor');
             }}
             onNotify={showToast}

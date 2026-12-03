@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -117,31 +117,59 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   // Activity History Filters
   const [historyOutletFilter, setHistoryOutletFilter] = useState<'ALL' | string>('ALL');
   const [historyCategoryFilter, setHistoryCategoryFilter] = useState<AuditCategoryFilter>('ALL');
+  const [historyScopeMode, setHistoryScopeMode] = useState<'IMPORTANT' | 'ALL'>('IMPORTANT');
+
+  // Edit Staff Modal State
+  const [editingStaff, setEditingStaff] = useState<StaffUser | null>(null);
+  const [editStaffName, setEditStaffName] = useState('');
+  const [editStaffRole, setEditStaffRole] = useState<UserRole>('OUTLET_STAFF');
+  const [editStaffOutletIds, setEditStaffOutletIds] = useState<string[]>([]);
+  const [editStaffPassword, setEditStaffPassword] = useState('');
+  const [editStaffPin, setEditStaffPin] = useState('');
+  const [isSavingStaff, setIsSavingStaff] = useState(false);
+
+  // Sync default outlet selector when outlets load or change
+  useEffect(() => {
+    if (outlets.length > 0 && !outlets.some((o) => o.id === staffOutletId)) {
+      setStaffOutletId(activeOutletId || outlets[0].id);
+    }
+  }, [outlets, activeOutletId, staffOutletId]);
 
   // Live Backend Queries
   const metricsQuery = useQuery({
     queryKey: ['dashboard-metrics', revenueScope, dateRange],
     queryFn: () => liveApi.getDashboardMetrics(revenueScope, dateRange),
     staleTime: 10_000,
+    refetchInterval: 15_000,
   });
 
   const usersQuery = useQuery({
     queryKey: ['dashboard-users'],
     queryFn: () => liveApi.listUsers(),
-    staleTime: 20_000,
+    staleTime: 15_000,
   });
 
   const brandOutletsQuery = useQuery({
     queryKey: ['dashboard-outlets-all'],
     queryFn: () => liveApi.listOutlets(true),
-    staleTime: 20_000,
+    staleTime: 15_000,
   });
 
   const auditLogsQuery = useQuery({
     queryKey: ['dashboard-audit-logs', historyOutletFilter],
     queryFn: () => liveApi.listAuditLogs({outletId: historyOutletFilter, limit: 150}),
-    staleTime: 15_000,
+    staleTime: 10_000,
+    refetchInterval: 15_000,
   });
+
+  useEffect(() => {
+    if (revision > 0) {
+      void metricsQuery.refetch();
+      void auditLogsQuery.refetch();
+      void brandOutletsQuery.refetch();
+      void usersQuery.refetch();
+    }
+  }, [revision]);
 
   const menuItemsQuery = useQuery({
     queryKey: ['menu-items-brand'],
@@ -210,6 +238,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   const filteredAuditLogs = useMemo(() => {
     return (auditLogsQuery.data ?? []).filter((entry) => {
+      if (historyScopeMode === 'IMPORTANT' && entry.importance === 'ROUTINE') {
+        return false;
+      }
       if (historyOutletFilter !== 'ALL') {
         if (entry.outletId !== historyOutletFilter && entry.outletId !== 'ALL') return false;
       }
@@ -218,7 +249,64 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
       }
       return true;
     });
-  }, [auditLogsQuery.data, historyOutletFilter, historyCategoryFilter]);
+  }, [auditLogsQuery.data, historyScopeMode, historyOutletFilter, historyCategoryFilter]);
+
+  const openEditStaffModal = (member: StaffUser) => {
+    setEditingStaff(member);
+    setEditStaffName(member.name);
+    setEditStaffRole(member.role === 'SUPER_ADMIN' ? 'BRAND_ADMIN' : member.role);
+    setEditStaffOutletIds(member.assignedOutletIds.length > 0 ? [...member.assignedOutletIds] : (outlets[0] ? [outlets[0].id] : []));
+    setEditStaffPassword('');
+    setEditStaffPin('');
+  };
+
+  const handleSaveStaffEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStaff || isSavingStaff) return;
+    if (editStaffRole !== 'BRAND_ADMIN' && editStaffOutletIds.length === 0) {
+      onNotify({
+        title: 'Assign at least one outlet',
+        description: 'Outlet Staff and Kitchen Staff must be assigned to at least one restaurant.',
+        tone: 'error',
+      });
+      return;
+    }
+    setIsSavingStaff(true);
+    try {
+      const payload: {
+        fullName?: string;
+        role?: 'BRAND_ADMIN' | 'OUTLET_STAFF' | 'KITCHEN_STAFF';
+        assignedOutletIds?: string[];
+        password?: string;
+        pin?: string;
+      } = {
+        fullName: editStaffName.trim(),
+        role: editStaffRole as 'BRAND_ADMIN' | 'OUTLET_STAFF' | 'KITCHEN_STAFF',
+        assignedOutletIds: editStaffRole === 'BRAND_ADMIN' ? [] : editStaffOutletIds,
+      };
+      if (editStaffPassword.trim()) payload.password = editStaffPassword.trim();
+      if (editStaffRole !== 'BRAND_ADMIN' && editStaffPin.trim().length === 4) {
+        payload.pin = editStaffPin.trim();
+      }
+      const updated = await liveApi.updateUser(editingStaff.id, payload);
+      setEditingStaff(null);
+      await Promise.all([usersQuery.refetch(), auditLogsQuery.refetch()]);
+      onMutated();
+      onNotify({
+        title: `Updated ${updated.name}`,
+        description: `${updated.roleLabel}${updated.role !== 'BRAND_ADMIN' ? ` · ${updated.assignedOutletIds.length} outlet(s)` : ''}`,
+        tone: 'success',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Could not update staff',
+        description: err instanceof Error ? err.message : 'Check staff fields.',
+        tone: 'error',
+      });
+    } finally {
+      setIsSavingStaff(false);
+    }
+  };
 
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -326,7 +414,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         isActive: editOutletActive,
       });
       setEditingOutlet(null);
-      await Promise.all([brandOutletsQuery.refetch(), metricsQuery.refetch(), auditLogsQuery.refetch()]);
+      await Promise.all([
+        brandOutletsQuery.refetch(),
+        floorsByOutletQuery.refetch(),
+        metricsQuery.refetch(),
+        auditLogsQuery.refetch(),
+      ]);
       onMutated();
       onNotify({
         title: `Outlet updated: ${updated.name}`,
@@ -771,12 +864,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                             </button>
                             <button
                               type="button"
-                              disabled={outlets.length <= 1}
+                              disabled={isActive && outlets.length <= 1}
                               onClick={() => setDeleteOutletTarget(outlet)}
                               aria-label={`Delete ${outlet.name}`}
                               title={
-                                outlets.length <= 1
-                                  ? 'At least one outlet must remain'
+                                isActive && outlets.length <= 1
+                                  ? 'At least one active outlet must remain'
                                   : `Delete ${outlet.name}`
                               }
                               className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#737780] transition-colors hover:border-[#F5C3B3] hover:bg-[#FFF4F0] hover:text-[#E85D35] disabled:cursor-not-allowed disabled:opacity-40"
@@ -1003,6 +1096,15 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                             <div className="inline-flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
+                                onClick={() => openEditStaffModal(member)}
+                                aria-label={`Edit ${member.name}`}
+                                title={`Edit ${member.name}`}
+                                className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#737780] transition-colors hover:border-[#202124] hover:text-[#202124]"
+                              >
+                                <Edit3 className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => handleToggleStaffActive(member)}
                                 className={`h-9 rounded-lg border px-3 text-xs font-medium transition-colors ${
                                   member.isActive
@@ -1106,7 +1208,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   <input
                     type="text"
                     required
-                    minLength={4}
+                    minLength={6}
                     value={staffPassword}
                     onChange={(e) => setStaffPassword(e.target.value)}
                     className="mt-1 h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 font-mono text-xs text-[#202124] focus:border-[#E85D35] focus:outline-none"
@@ -1122,7 +1224,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       <input
                         type="text"
                         required
-                        minLength={4}
+                        minLength={6}
                         value={staffPassword}
                         onChange={(e) => setStaffPassword(e.target.value)}
                         className="mt-1 h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 font-mono text-xs text-[#202124] focus:border-[#E85D35] focus:outline-none"
@@ -1170,11 +1272,43 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             {/* Activity History */}
             <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-[family-name:var(--font-display)] text-sm font-bold text-[#202124]">
-                  Activity History
-                </h2>
+                <div>
+                  <h2 className="font-[family-name:var(--font-display)] text-sm font-bold text-[#202124]">
+                    Activity History
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-[#737780]">
+                    {historyScopeMode === 'IMPORTANT'
+                      ? 'Business-impacting changes: admin edits, prices/discounts, stock & thresholds, and order/item cancellations.'
+                      : 'Complete activity stream including routine sign-ins, bills, payments, and floor repositioning.'}
+                  </p>
+                </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex h-10 items-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryScopeMode('IMPORTANT')}
+                      className={`h-full rounded-md px-3 text-xs font-semibold transition-colors ${
+                        historyScopeMode === 'IMPORTANT'
+                          ? 'bg-[#202124] text-white'
+                          : 'text-[#737780] hover:text-[#202124]'
+                      }`}
+                    >
+                      Business Impact
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryScopeMode('ALL')}
+                      className={`h-full rounded-md px-3 text-xs font-semibold transition-colors ${
+                        historyScopeMode === 'ALL'
+                          ? 'bg-white text-[#202124] shadow-2xs'
+                          : 'text-[#737780] hover:text-[#202124]'
+                      }`}
+                    >
+                      All Activity
+                    </button>
+                  </div>
+
                   <select
                     aria-label="Filter history by outlet"
                     value={historyOutletFilter}
@@ -1182,9 +1316,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     className="h-10 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#202124] focus:border-[#E85D35] focus:outline-none"
                   >
                     <option value="ALL">All Outlets</option>
-                    {outlets.map((o) => (
+                    {allBrandOutlets.map((o) => (
                       <option key={o.id} value={o.id}>
-                        {o.name}
+                        {o.name}{o.isActive === false ? ' (Inactive)' : ''}
                       </option>
                     ))}
                   </select>
@@ -1203,7 +1337,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     <option value="MENU">Menu & Discounts</option>
                     <option value="INVENTORY">Inventory</option>
                     <option value="STAFF">Staff</option>
-                    <option value="ORDER">Orders & Billing</option>
+                    <option value="ORDER">Orders & Cancellations</option>
                   </select>
                 </div>
               </div>
@@ -1275,7 +1409,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       className="flex items-center justify-between rounded-lg border border-[#ECEEF2] bg-[#F5F6F8] px-3 py-2.5 text-xs"
                     >
                       <span className="font-semibold text-[#202124]">{o.name}</span>
-                      <span className="font-mono text-[#737780]">{o.code}-2026-0000XX</span>
+                      <span className="font-mono text-[#737780]">{o.code}-BILL-{new Date().getFullYear()}-0000XX</span>
                     </div>
                   ))}
                 </div>
@@ -1487,6 +1621,148 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Edit Staff Modal */}
+      {editingStaff && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#202124]/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveStaffEdit}
+            className="w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-[family-name:var(--font-display)] text-base font-bold text-[#202124]">
+                  Edit Staff Account
+                </h2>
+                <p className="mt-0.5 text-xs text-[#737780]">{editingStaff.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingStaff(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#737780] hover:bg-[#F5F6F8]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-[#202124]">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={editStaffName}
+                  onChange={(e) => setEditStaffName(e.target.value)}
+                  className="mt-1 h-10 w-full rounded-lg border border-[#E5E7EB] px-3 text-sm text-[#202124] focus:border-[#E85D35] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#202124]">Role</label>
+                <select
+                  value={editStaffRole}
+                  onChange={(e) => setEditStaffRole(e.target.value as UserRole)}
+                  className="mt-1 h-10 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#202124] focus:border-[#E85D35] focus:outline-none"
+                >
+                  <option value="OUTLET_STAFF">Outlet Staff (POS)</option>
+                  <option value="KITCHEN_STAFF">Kitchen Staff (KDS)</option>
+                  <option value="BRAND_ADMIN">Brand Admin</option>
+                </select>
+              </div>
+
+              {editStaffRole !== 'BRAND_ADMIN' && (
+                <div>
+                  <label className="block text-xs font-medium text-[#202124]">
+                    Assigned Restaurants
+                  </label>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {outlets.map((o) => {
+                      const checked = editStaffOutletIds.includes(o.id);
+                      return (
+                        <button
+                          key={o.id}
+                          type="button"
+                          onClick={() =>
+                            setEditStaffOutletIds((prev) =>
+                              prev.includes(o.id)
+                                ? prev.filter((id) => id !== o.id)
+                                : [...prev, o.id],
+                            )
+                          }
+                          className={`h-8 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                            checked
+                              ? 'border-[#202124] bg-[#202124] text-white'
+                              : 'border-[#E5E7EB] bg-white text-[#737780] hover:text-[#202124]'
+                          }`}
+                        >
+                          {o.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-medium text-[#202124]">
+                    New Password (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    minLength={6}
+                    value={editStaffPassword}
+                    onChange={(e) => setEditStaffPassword(e.target.value)}
+                    placeholder="Leave blank to keep"
+                    className="mt-1 h-10 w-full rounded-lg border border-[#E5E7EB] px-3 font-mono text-xs text-[#202124] focus:border-[#E85D35] focus:outline-none"
+                  />
+                </div>
+                {editStaffRole !== 'BRAND_ADMIN' && (
+                  <div>
+                    <label className="block text-xs font-medium text-[#202124]">
+                      Reset Lock PIN (4 digits)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={4}
+                      pattern="\d{4}"
+                      value={editStaffPin}
+                      onChange={(e) =>
+                        setEditStaffPin(e.target.value.replace(/\D/g, '').slice(0, 4))
+                      }
+                      placeholder="Leave blank to keep"
+                      className="mt-1 h-10 w-full rounded-lg border border-[#E5E7EB] px-3 font-mono text-xs text-[#202124] focus:border-[#E85D35] focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSavingStaff}
+                onClick={() => setEditingStaff(null)}
+                className="h-10 rounded-lg border border-[#E5E7EB] px-4 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingStaff}
+                className="h-10 rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28] disabled:opacity-50"
+              >
+                {isSavingStaff ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

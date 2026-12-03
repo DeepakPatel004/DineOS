@@ -172,6 +172,19 @@ function mapTableRow(row) {
           serverName: row.server_name || 'Staff',
           notes: row.order_notes || '',
           itemCount: row.order_item_count,
+          items: Array.isArray(row.active_items_json)
+            ? row.active_items_json.map((it) => ({
+                id: it.id,
+                menuItemId: it.menuItemId,
+                name: it.name,
+                quantity: Number(it.quantity),
+                unitPrice: Number(it.unitPrice),
+                taxRate: Number(it.taxRate),
+                submittedQuantity: Number(it.submittedQuantity),
+                status: it.status,
+                notes: it.notes || '',
+              }))
+            : [],
           kotSummary: {
             totalKots: row.total_kots,
             pendingCount: row.pending_kots,
@@ -423,6 +436,8 @@ export function createTablesService({ tablesRepo, dbPool }) {
           throw err;
         }
 
+        const updatedFields = Object.keys(input);
+        const positionOnly = updatedFields.every((k) => k === 'posX' || k === 'posY');
         await tablesRepo.writeAuditLog(client, {
           brandId: actor.brandId,
           outletId: existing.outlet_id,
@@ -430,7 +445,12 @@ export function createTablesService({ tablesRepo, dbPool }) {
           action: 'TABLE_UPDATED',
           entityType: 'dining_table',
           entityId: tableId,
-          metadata: { updatedFields: Object.keys(input) },
+          metadata: {
+            tableNumber: updated?.table_number || existing.table_number,
+            floorName: updated?.floor_name || existing.floor_name,
+            updatedFields,
+            positionOnly,
+          },
         });
 
         return mapTableRow(updated || existing);

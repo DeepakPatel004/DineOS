@@ -50,6 +50,10 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const handleLockTerminal = () => {
     if (!canUseLockScreen) return;
+    if (!staff.hasPin) {
+      setIsChangePinOpen(true);
+      return;
+    }
     setIsLocked(true);
   };
 

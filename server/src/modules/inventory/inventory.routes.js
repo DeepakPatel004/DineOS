@@ -55,11 +55,24 @@ const updateIngredientSchema = z
   .object({
     name: z.string().trim().min(1).max(120).optional(),
     baseUnit: baseUnitSchema.optional(),
-    lowStockThreshold: z.coerce.number().min(0).max(1_000_000).optional(),
+    lowStockThreshold: z.coerce.number().min(0).max(1_000_000).nullable().optional(),
     outletId: z.string().uuid().optional(),
+    preserveOutletOverrides: z.boolean().optional(),
+    outletThresholds: z
+      .array(
+        z.object({
+          outletId: z.string().uuid(),
+          lowStockThreshold: z.coerce.number().min(0).max(1_000_000).nullable(),
+        })
+      )
+      .optional(),
     isActive: z.boolean().optional(),
   })
-  .refine((d) => Object.keys(d).length > 0, { message: 'At least one field must be provided.' });
+  .refine((d) => Object.keys(d).length > 0, { message: 'At least one field must be provided.' })
+  .refine((d) => !(d.lowStockThreshold === null && !d.outletId), {
+    message: 'Global low-stock threshold cannot be null; provide an outletId to clear a single outlet override.',
+    path: ['lowStockThreshold'],
+  });
 
 const listLedgerQuerySchema = z.object({
   outletId: z.string().uuid().optional(),

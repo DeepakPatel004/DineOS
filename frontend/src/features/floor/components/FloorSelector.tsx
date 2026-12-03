@@ -88,7 +88,11 @@ export const FloorSelector: React.FC<FloorSelectorProps> = ({
               {floors.length > 1 && (
                 <button
                   type="button"
-                  onClick={() => onDeleteFloor?.(activeFloor)}
+                  onClick={() => {
+                    if (window.confirm(`Remove floor "${activeFloor.name}" and its available tables?`)) {
+                      onDeleteFloor?.(activeFloor);
+                    }
+                  }}
                   title={`Delete ${activeFloor.name}`}
                   aria-label={`Delete ${activeFloor.name}`}
                   className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#737780] transition-colors hover:border-[#F5C3B3] hover:bg-[#FFF4F0] hover:text-[#E85D35]"

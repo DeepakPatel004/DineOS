@@ -264,6 +264,20 @@ export function createBillingService({ billingRepo, dbPool, razorpayClient }) {
           await billingRepo.updateOrderDiscount(client, orderId, normalizedType, discountVal);
           order.discount_type = normalizedType;
           order.discount_value = discountVal;
+          await billingRepo.insertAuditLog(client, {
+            brandId: order.brand_id,
+            outletId: order.outlet_id,
+            actorUserId: actor.id,
+            actorName: actor.fullName,
+            actionType: 'DISCOUNT_UPDATED',
+            entityType: 'ORDER',
+            entityId: orderId,
+            description:
+              normalizedType === null
+                ? `Removed discount from order ${order.order_number}`
+                : `Applied ${normalizedType} discount (${discountVal}) to order ${order.order_number}`,
+            metadata: { orderNumber: order.order_number, discountType: normalizedType, discountValue: discountVal },
+          });
         }
 
         const { bill, created } = await syncOrCreateBill(client, {

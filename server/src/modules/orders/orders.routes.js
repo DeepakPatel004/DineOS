@@ -137,6 +137,11 @@ export function createOrdersRouter({ env, dbPool }) {
     controller.updateItem
   );
   router.delete(
+    '/:orderId/items',
+    validate({ params: orderIdParamsSchema }),
+    controller.clearDraftItems
+  );
+  router.delete(
     '/:orderId/items/:itemId',
     validate({ params: orderLineParamsSchema }),
     controller.removeDraftItem

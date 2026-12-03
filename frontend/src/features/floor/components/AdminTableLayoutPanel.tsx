@@ -363,14 +363,23 @@ export const AdminTableLayoutPanel: React.FC<AdminTableLayoutPanelProps> = ({
 
   const handleNudge = (dx: number, dy: number) => {
     if (!table || !onMoveTable) return;
-    const minX = Math.ceil(table.width / 2 + FLOOR_BORDER_PAD);
-    const maxX = Math.floor(FLOOR_MAX_WIDTH - table.width / 2 - FLOOR_BORDER_PAD);
-    const minY = Math.ceil(table.height / 2 + FLOOR_BORDER_PAD);
-    const maxY = Math.floor(FLOOR_MAX_HEIGHT - table.height / 2 - FLOOR_BORDER_PAD);
+    const minX = Math.ceil(previewDims.width / 2 + FLOOR_BORDER_PAD);
+    const maxX = Math.floor(FLOOR_MAX_WIDTH - previewDims.width / 2 - FLOOR_BORDER_PAD);
+    const minY = Math.ceil(previewDims.height / 2 + FLOOR_BORDER_PAD);
+    const maxY = Math.floor(FLOOR_MAX_HEIGHT - previewDims.height / 2 - FLOOR_BORDER_PAD);
+    const nextX = Math.min(maxX, Math.max(minX, snapToGrid(table.x + dx)));
+    const nextY = Math.min(maxY, Math.max(minY, snapToGrid(table.y + dy)));
+    const overlapsOther = allFloorTables.some(
+      (other) =>
+        other.id !== table.id &&
+        Math.abs(nextX - other.x) < (previewDims.width + other.width) / 2 + CHAIR_BUFFER_PX &&
+        Math.abs(nextY - other.y) < (previewDims.height + other.height) / 2 + CHAIR_BUFFER_PX,
+    );
+    if (overlapsOther) return;
     onMoveTable({
       tableId: table.id,
-      x: Math.min(maxX, Math.max(minX, snapToGrid(table.x + dx))),
-      y: Math.min(maxY, Math.max(minY, snapToGrid(table.y + dy))),
+      x: nextX,
+      y: nextY,
     });
   };
 

@@ -50,12 +50,13 @@ export function useFloorTables(
   });
 }
 
-export function useFloorNotifications(outletId: string) {
+export function useFloorNotifications(outletId: string, enabled = true) {
   return useQuery({
     queryKey: floorQueryKeys.notifications(outletId),
     queryFn: () => floorService.fetchNotifications(outletId),
-    enabled: Boolean(outletId),
-    staleTime: 15_000,
+    enabled: Boolean(outletId && enabled),
+    staleTime: 8_000,
+    refetchInterval: 8_000,
   });
 }
 

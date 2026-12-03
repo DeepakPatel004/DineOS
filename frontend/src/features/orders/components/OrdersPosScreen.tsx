@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -41,6 +41,7 @@ interface OrdersPosScreenProps {
   outletName: string;
   currentUser: StaffUser;
   initialOrderId: string | null;
+  initialIntent?: 'view' | 'add' | 'bill';
   revision: number;
   onMutated: () => void;
   onNotify: (toast: {title: string; description?: string; tone: 'success' | 'info' | 'warning' | 'error'}) => void;
@@ -52,6 +53,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   outletName,
   currentUser,
   initialOrderId,
+  initialIntent,
   onMutated,
   onNotify,
   onReturnToFloor,
@@ -73,6 +75,9 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   const [payAmount, setPayAmount] = useState('');
   const [payReference, setPayReference] = useState('');
   const [isBusy, setIsBusy] = useState(false);
+  const [pendingLineIds, setPendingLineIds] = useState<Record<string, boolean>>({});
+  const [isCreatingTakeaway, setIsCreatingTakeaway] = useState(false);
+  const consumedInitialBillRef = useRef<string | null>(null);
 
   const canApplyOrderDiscount =
     currentUser.role === 'BRAND_ADMIN' || currentUser.role === 'SUPER_ADMIN';
@@ -93,15 +98,19 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     [ordersQuery.data],
   );
 
+  useEffect(() => {
+    if (initialOrderId) {
+      setSelectedOrderId(initialOrderId);
+      consumedInitialBillRef.current = null;
+    }
+  }, [initialOrderId]);
+
   const activeOrderId = useMemo(() => {
     if (selectedOrderId && openOrders.some((o) => o.id === selectedOrderId)) {
       return selectedOrderId;
     }
-    if (initialOrderId && openOrders.some((o) => o.id === initialOrderId)) {
-      return initialOrderId;
-    }
     return openOrders[0]?.id ?? null;
-  }, [openOrders, selectedOrderId, initialOrderId]);
+  }, [openOrders, selectedOrderId]);
 
   const orderDetailQuery = useQuery({
     queryKey: ['order-detail', activeOrderId],
@@ -115,16 +124,30 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     queryKey: ['outlet-menu', outletId],
     queryFn: () => liveApi.listOutletMenuBundle(outletId),
     enabled: Boolean(outletId),
-    staleTime: 30_000,
+    staleTime: 15_000,
+    refetchInterval: 15_000,
   });
 
+  const activeOrderDetailReady = Boolean(
+    activeOrderId && orderDetailQuery.data?.order?.id === activeOrderId,
+  );
   const activeOrder: ManagedOrder | null = useMemo(
     () =>
-      orderDetailQuery.data?.order ??
+      (activeOrderDetailReady ? orderDetailQuery.data?.order : null) ??
       openOrders.find((o) => o.id === activeOrderId) ??
       null,
-    [orderDetailQuery.data, openOrders, activeOrderId],
+    [activeOrderDetailReady, orderDetailQuery.data, openOrders, activeOrderId],
   );
+
+  // Clear stale line/modal form state whenever switching to another order or outlet
+  useEffect(() => {
+    setNoteEditingLineId(null);
+    setNoteDraft('');
+    setCancelTargetLine(null);
+    setCancelReason('');
+    setIsBillingModalOpen(false);
+    setPayReference('');
+  }, [activeOrderId, outletId]);
 
   const categories = useMemo(
     () =>
@@ -184,6 +207,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       await liveApi.addOrderItem(activeOrder.id, {menuItemId: itemId, quantity: 1});
       await refreshOrderQueries();
     } catch (err) {
+      void menuBundleQuery.refetch();
       onNotify({
         title: 'Cannot add item',
         description: err instanceof Error ? err.message : 'Item unavailable in this outlet.',
@@ -193,11 +217,12 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   };
 
   const handleStepDraft = async (lineId: string, delta: number) => {
-    if (!activeOrder) return;
+    if (!activeOrder || pendingLineIds[lineId]) return;
     const line = activeOrder.lines.find((l) => l.id === lineId);
     if (!line) return;
     const nextQty = line.quantity + delta;
 
+    setPendingLineIds((prev) => ({...prev, [lineId]: true}));
     try {
       if (nextQty <= 0 && line.submittedQuantity === 0) {
         await liveApi.deleteOrderItem(activeOrder.id, lineId);
@@ -213,11 +238,38 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       }
       await refreshOrderQueries();
     } catch (err) {
+      void menuBundleQuery.refetch();
       onNotify({
         title: 'Could not update item',
         description: err instanceof Error ? err.message : 'Use Cancel with reason for submitted items.',
         tone: 'warning',
       });
+    } finally {
+      setPendingLineIds((prev) => ({...prev, [lineId]: false}));
+    }
+  };
+
+  const handleClearDraftItems = async () => {
+    if (!activeOrder || isBusy || unsubmittedCount === 0) return;
+    setIsBusy(true);
+    try {
+      await liveApi.clearDraftOrderItems(activeOrder.id);
+      setNoteEditingLineId(null);
+      setNoteDraft('');
+      await refreshOrderQueries();
+      onNotify({
+        title: 'Draft items cleared',
+        description: 'Unsubmitted dishes removed from this order.',
+        tone: 'info',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Could not clear draft items',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        tone: 'error',
+      });
+    } finally {
+      setIsBusy(false);
     }
   };
 
@@ -264,11 +316,21 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
 
   const handleConfirmCancelLine = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeOrder || !cancelTargetLine) return;
+    if (!activeOrder || !cancelTargetLine || isBusy) return;
+    const trimmedReason = cancelReason.trim();
+    if (trimmedReason.length < 2) {
+      onNotify({
+        title: 'Enter a cancellation reason',
+        description: 'Reason must be at least 2 characters.',
+        tone: 'warning',
+      });
+      return;
+    }
+    setIsBusy(true);
     try {
       await liveApi.cancelSubmittedItem(activeOrder.id, cancelTargetLine.id, {
         quantity: cancelQty,
-        reason: cancelReason,
+        reason: trimmedReason,
       });
       const cancelledName = cancelTargetLine.nameSnapshot;
       setCancelTargetLine(null);
@@ -285,17 +347,21 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         description: err instanceof Error ? err.message : 'Unable to cancel item.',
         tone: 'error',
       });
+    } finally {
+      setIsBusy(false);
     }
   };
 
   const handleOpenBilling = async () => {
-    if (!activeOrder || !billCalc) return;
+    if (!activeOrder || !billCalc || isBusy) return;
+    setIsBusy(true);
     try {
-      if (activeOrder.state !== 'READY_FOR_BILLING' && unsubmittedCount === 0 && billCalc.lines.length > 0) {
+      let currentCalc = billCalc;
+      if (!activeOrder.billNumber && unsubmittedCount === 0 && billCalc.lines.length > 0) {
         await liveApi.generateBill(activeOrder.id);
         await refreshOrderQueries();
       }
-      setPayAmount(billCalc.outstandingBalance > 0 ? billCalc.outstandingBalance.toFixed(2) : '');
+      setPayAmount(currentCalc.outstandingBalance > 0 ? currentCalc.outstandingBalance.toFixed(2) : '');
       setIsBillingModalOpen(true);
     } catch (err) {
       onNotify({
@@ -303,8 +369,23 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         description: err instanceof Error ? err.message : 'Send draft items first.',
         tone: 'warning',
       });
+    } finally {
+      setIsBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (
+      initialIntent === 'bill' &&
+      initialOrderId &&
+      activeOrderDetailReady &&
+      activeOrder?.id === initialOrderId &&
+      consumedInitialBillRef.current !== initialOrderId
+    ) {
+      consumedInitialBillRef.current = initialOrderId;
+      void handleOpenBilling();
+    }
+  }, [initialIntent, initialOrderId, activeOrderDetailReady, activeOrder]);
 
   const handleApplyDiscount = async () => {
     if (!activeOrder || !canApplyOrderDiscount) return;
@@ -381,14 +462,16 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       return;
     }
 
+    const targetOrder = activeOrder;
     setIsBusy(true);
     try {
-      const gw = await liveApi.createRazorpayOrder(activeOrder.id, {
+      const gw = await liveApi.createRazorpayOrder(targetOrder.id, {
         method: 'UPI',
         amount,
       });
 
       if (!window.Razorpay) {
+        setIsBusy(false);
         onNotify({
           title: 'Razorpay Checkout unavailable',
           description: 'Use manual UPI recording or ensure checkout.js loaded.',
@@ -405,7 +488,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         description: `Bill ${gw.billNumber}`,
         order_id: gw.razorpayOrderId,
         prefill: {
-          name: activeOrder.customerLabel || currentUser.name || 'DineOS Guest',
+          name: targetOrder.customerLabel || currentUser.name || 'DineOS Guest',
           email: currentUser.email || 'pos@urbanfork.in',
           contact: '9999999999',
         },
@@ -423,13 +506,18 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
             },
           },
         },
+        modal: {
+          ondismiss: () => {
+            setIsBusy(false);
+          },
+        },
         handler: async (resp: {
           razorpay_order_id: string;
           razorpay_payment_id: string;
           razorpay_signature: string;
         }) => {
           try {
-            const verified = await liveApi.verifyRazorpayPayment(activeOrder.id, {
+            const verified = await liveApi.verifyRazorpayPayment(targetOrder.id, {
               razorpayOrderId: resp.razorpay_order_id,
               razorpayPaymentId: resp.razorpay_payment_id,
               razorpaySignature: resp.razorpay_signature,
@@ -452,6 +540,8 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
               description: verifyErr instanceof Error ? verifyErr.message : 'Verification error.',
               tone: 'error',
             });
+          } finally {
+            setIsBusy(false);
           }
         },
         theme: {color: '#E85D35'},
@@ -459,13 +549,12 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
 
       rzp.open();
     } catch (err) {
+      setIsBusy(false);
       onNotify({
         title: 'Could not start Razorpay checkout',
         description: err instanceof Error ? err.message : 'Gateway initialization failed.',
         tone: 'error',
       });
-    } finally {
-      setIsBusy(false);
     }
   };
 
@@ -523,6 +612,8 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   };
 
   const handleQuickTakeaway = async () => {
+    if (isCreatingTakeaway || isBusy) return;
+    setIsCreatingTakeaway(true);
     try {
       const created = await liveApi.createTakeawayOrder({
         outletId,
@@ -542,6 +633,8 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         description: err instanceof Error ? err.message : 'Please try again.',
         tone: 'error',
       });
+    } finally {
+      setIsCreatingTakeaway(false);
     }
   };
 
@@ -560,9 +653,10 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
           </div>
           <button
             type="button"
+            disabled={isCreatingTakeaway}
             onClick={handleQuickTakeaway}
             title="New takeaway order"
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#E85D35] px-3 text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.97] md:w-10 md:justify-center md:px-0"
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#E85D35] px-3 text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.97] disabled:opacity-50 md:w-10 md:justify-center md:px-0"
           >
             <ShoppingBag className="h-4 w-4" />
             <span className="md:hidden">Takeaway</span>
@@ -584,7 +678,10 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
           ) : (
             openOrders.map((ord) => {
               const isSelected = activeOrder?.id === ord.id;
-              const summaryCalc = calculateOrderBill(ord);
+              const summaryTotal =
+                ord.lines.length > 0
+                  ? calculateOrderBill(ord).payableTotal
+                  : (ord.payableTotal ?? ord.totalAmount ?? 0);
               return (
                 <button
                   key={ord.id}
@@ -621,7 +718,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                       {formatElapsedMinutes(ord.openedAt)}
                     </span>
                     <span className="font-mono font-bold text-[#202124] tabular-nums">
-                      {formatINR(summaryCalc.payableTotal)}
+                      {formatINR(summaryTotal)}
                     </span>
                   </div>
                 </button>
@@ -800,10 +897,22 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                   {orderKots.length} KOT{orderKots.length === 1 ? '' : 's'}
                 </span>
               </div>
-              <div className="mt-0.5 text-xs text-[#737780]">
-                {activeOrder.orderType === 'DINE_IN'
-                  ? `${activeOrder.guestCount} guests`
-                  : 'Takeaway'}
+              <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-[#737780]">
+                <span>
+                  {activeOrder.orderType === 'DINE_IN'
+                    ? `${activeOrder.guestCount} guests`
+                    : 'Takeaway'}
+                </span>
+                {unsubmittedCount > 0 && !activeOrder.billFrozen && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={handleClearDraftItems}
+                    className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-[#B84220] hover:bg-[#FFF4F0] disabled:opacity-50"
+                  >
+                    Clear draft ({unsubmittedCount})
+                  </button>
+                )}
               </div>
               {activeOrder.billFrozen && (
                 <div className="mt-1.5 rounded-lg border border-[#ECC57B] bg-[#FFF9ED] px-2.5 py-1 text-[11px] font-medium text-[#925708]">
@@ -823,10 +932,13 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                   {activeOrder.lines.map((line) => {
                     const activeQty = line.quantity - line.cancelledQuantity;
                     const draftDelta = line.quantity - line.submittedQuantity;
+                    const cancellableQty =
+                      line.unreadyCancellableQty ??
+                      (line.kotStage !== 'READY'
+                        ? Math.max(0, line.submittedQuantity - line.cancelledQuantity)
+                        : 0);
                     const canCancelSubmitted =
-                      !activeOrder.billFrozen &&
-                      line.submittedQuantity - line.cancelledQuantity > 0 &&
-                      line.kotStage !== 'READY';
+                      !activeOrder.billFrozen && cancellableQty > 0;
 
                     return (
                       <li key={line.id} className="py-2.5">
@@ -900,7 +1012,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                               <>
                                 <button
                                   type="button"
-                                  disabled={line.quantity <= line.submittedQuantity}
+                                  disabled={line.quantity <= line.submittedQuantity || Boolean(pendingLineIds[line.id])}
                                   onClick={() => handleStepDraft(line.id, -1)}
                                   aria-label="Decrease draft quantity"
                                   className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] text-[#202124] active:scale-[0.95] disabled:opacity-35"
@@ -912,9 +1024,10 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                                 </span>
                                 <button
                                   type="button"
+                                  disabled={Boolean(pendingLineIds[line.id])}
                                   onClick={() => handleStepDraft(line.id, 1)}
                                   aria-label="Increase quantity"
-                                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] text-[#202124] active:scale-[0.95]"
+                                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] text-[#202124] active:scale-[0.95] disabled:opacity-45"
                                 >
                                   <Plus className="h-4 w-4" />
                                 </button>
@@ -924,26 +1037,25 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                         </div>
 
                         {/* Line Action Controls */}
-                        {!activeOrder.billFrozen && activeQty > 0 && (
+                        {!activeOrder.billFrozen && activeQty > 0 && (line.submittedQuantity === 0 || canCancelSubmitted) && (
                           <div className="mt-1.5 flex items-center gap-2 text-[11px]">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setNoteEditingLineId(line.id);
-                                setNoteDraft(line.notes ?? '');
-                              }}
-                              className="h-8 rounded-md bg-[#F5F6F8] px-2.5 font-medium text-[#737780] hover:text-[#202124]"
-                            >
-                              {line.notes ? 'Edit note' : 'Note'}
-                            </button>
+                            {line.submittedQuantity === 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNoteEditingLineId(line.id);
+                                  setNoteDraft(line.notes ?? '');
+                                }}
+                                className="h-8 rounded-md bg-[#F5F6F8] px-2.5 font-medium text-[#737780] hover:text-[#202124]"
+                              >
+                                {line.notes ? 'Edit note' : 'Note'}
+                              </button>
+                            )}
                             {canCancelSubmitted && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const maxCancel = Math.max(
-                                    1,
-                                    line.submittedQuantity - line.cancelledQuantity,
-                                  );
+                                  const maxCancel = Math.max(1, cancellableQty);
                                   setCancelTargetLine(line);
                                   setCancelQty(maxCancel);
                                   setCancelReason('');
@@ -1016,17 +1128,21 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
               <div className="mt-2.5 space-y-2">
                 <button
                   type="button"
-                  disabled={unsubmittedCount === 0 || activeOrder.billFrozen}
+                  disabled={unsubmittedCount === 0 || activeOrder.billFrozen || isBusy}
                   onClick={handleSendToKitchen}
                   className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D35] px-4 text-sm font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Send className="h-4 w-4" />
-                  {unsubmittedCount > 0 ? `Send to Kitchen (${unsubmittedCount})` : 'Sent to Kitchen'}
+                  {isBusy && unsubmittedCount > 0
+                    ? 'Sending...'
+                    : unsubmittedCount > 0
+                      ? `Send to Kitchen (${unsubmittedCount})`
+                      : 'Sent to Kitchen'}
                 </button>
 
                 <button
                   type="button"
-                  disabled={unsubmittedCount > 0 || billCalc.lines.length === 0}
+                  disabled={unsubmittedCount > 0 || billCalc.lines.length === 0 || isBusy}
                   onClick={handleOpenBilling}
                   className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#202124] px-4 text-xs font-semibold text-white transition-all hover:bg-[#35373B] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -1035,7 +1151,8 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                   {billCalc.paidTotal > 0 && ` (${formatINR(billCalc.outstandingBalance)})`}
                 </button>
 
-                {!activeOrder.billFrozen &&
+                {activeOrderDetailReady &&
+                  !activeOrder.billFrozen &&
                   billCalc.paidTotal === 0 &&
                   !activeOrder.lines.some((l) => l.quantity - l.cancelledQuantity > 0) && (
                     <button
@@ -1061,7 +1178,8 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       {cancelTargetLine && (() => {
         const maxCancelable = Math.max(
           1,
-          cancelTargetLine.submittedQuantity - cancelTargetLine.cancelledQuantity,
+          cancelTargetLine.unreadyCancellableQty ??
+            cancelTargetLine.submittedQuantity - cancelTargetLine.cancelledQuantity,
         );
         return (
           <div
@@ -1128,16 +1246,18 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
               <div className="mt-5 flex justify-end gap-2">
                 <button
                   type="button"
+                  disabled={isBusy}
                   onClick={() => setCancelTargetLine(null)}
-                  className="min-h-[42px] rounded-lg border border-[#D1D5DB] px-4 text-xs font-medium text-[#202124]"
+                  className="min-h-[42px] rounded-lg border border-[#D1D5DB] px-4 text-xs font-medium text-[#202124] disabled:opacity-50"
                 >
                   Keep Item
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[42px] rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28]"
+                  disabled={isBusy || cancelReason.trim().length < 2}
+                  className="min-h-[42px] rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28] disabled:opacity-50"
                 >
-                  Confirm Cancel ({cancelQty}×)
+                  {isBusy ? 'Cancelling...' : `Confirm Cancel (${cancelQty}×)`}
                 </button>
               </div>
             </form>
@@ -1428,12 +1548,16 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                   )}
                   <button
                     type="button"
-                    disabled={billCalc.outstandingBalance > 0.009 || hasUnreadyKots}
+                    disabled={billCalc.outstandingBalance > 0.009 || hasUnreadyKots || isBusy}
                     onClick={handleCloseOrder}
                     className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E8E5A] text-sm font-semibold text-white transition-all hover:bg-[#167347] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <CheckCircle2 className="h-4 w-4" />
-                    Close & Release Table
+                    {isBusy
+                      ? 'Closing...'
+                      : activeOrder.orderType === 'TAKEAWAY'
+                        ? 'Close Takeaway Order'
+                        : 'Close & Release Table'}
                   </button>
                 </div>
               </div>

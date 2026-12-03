@@ -10,7 +10,7 @@ interface NewTakeawayDrawerProps {
   isSubmitting: boolean;
   recentTakeaways: TakeawayOrderResult[];
   onClose: () => void;
-  onCreateTakeaway: (payload: {customerLabel: string; phone?: string; notes?: string}) => void;
+  onCreateTakeaway: (payload: {customerLabel: string; phone?: string; notes?: string}) => Promise<boolean | void> | void;
 }
 
 export const NewTakeawayDrawer: React.FC<NewTakeawayDrawerProps> = ({
@@ -28,16 +28,19 @@ export const NewTakeawayDrawer: React.FC<NewTakeawayDrawerProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onCreateTakeaway({
+    if (isSubmitting) return;
+    const result = await onCreateTakeaway({
       customerLabel: customerLabel.trim() || 'Walk-in Guest',
       phone: phone.trim() || undefined,
       notes: notes.trim() || undefined,
     });
-    setCustomerLabel('');
-    setPhone('');
-    setNotes('');
+    if (result !== false) {
+      setCustomerLabel('');
+      setPhone('');
+      setNotes('');
+    }
   };
 
   return (

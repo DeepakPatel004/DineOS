@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Delete, Lock, LogOut} from 'lucide-react';
 import type {StaffUser} from '@/src/features/operations/types/operations.types';
 
@@ -22,6 +22,15 @@ export const LockScreenModal: React.FC<LockScreenModalProps> = ({
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
+  const clearTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (clearTimerRef.current !== null) {
+        window.clearTimeout(clearTimerRef.current);
+      }
+    };
+  }, []);
 
   const submitPin = useCallback(
     async (entered: string) => {
@@ -34,7 +43,7 @@ export const LockScreenModal: React.FC<LockScreenModalProps> = ({
           onUnlock();
         } else {
           setError(res.error ?? 'Incorrect lock PIN. Try again.');
-          window.setTimeout(() => setPin(''), 300);
+          clearTimerRef.current = window.setTimeout(() => setPin(''), 300);
         }
       } finally {
         setIsVerifying(false);
@@ -45,18 +54,19 @@ export const LockScreenModal: React.FC<LockScreenModalProps> = ({
 
   const handleDigit = useCallback(
     (digit: string) => {
-      if (isVerifying) return;
+      if (isVerifying || pin.length >= 4) return;
+      if (clearTimerRef.current !== null) {
+        window.clearTimeout(clearTimerRef.current);
+        clearTimerRef.current = null;
+      }
       setError(null);
-      setPin((prev) => {
-        if (prev.length >= 4) return prev;
-        const next = `${prev}${digit}`;
-        if (next.length === 4) {
-          void submitPin(next);
-        }
-        return next;
-      });
+      const next = `${pin}${digit}`;
+      setPin(next);
+      if (next.length === 4) {
+        void submitPin(next);
+      }
     },
-    [isVerifying, submitPin],
+    [isVerifying, pin, submitPin],
   );
 
   const handleBackspace = useCallback(() => {

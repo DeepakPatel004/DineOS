@@ -1,4 +1,4 @@
-import { computeInitials } from '../../common/auth/authMiddleware.js';
+import { computeInitials, invalidateAuthCache } from '../../common/auth/authMiddleware.js';
 import { withTransaction } from '../../common/db/pool.js';
 import { conflict, notFound } from '../../common/errors/AppError.js';
 
@@ -37,7 +37,7 @@ function mapUserSummary(row) {
 export function createOutletsService(outletsRepo, dbPool) {
   return {
     async listAccessibleOutlets(user, { includeInactive = false } = {}) {
-      if (user.role === 'BRAND_ADMIN' && includeInactive) {
+      if ((user.role === 'BRAND_ADMIN' || user.role === 'SUPER_ADMIN') && includeInactive) {
         const rows = await outletsRepo.listBrandOutlets(user.brandId, { includeInactive: true });
         return rows.map(mapOutlet);
       }
@@ -92,6 +92,7 @@ export function createOutletsService(outletsRepo, dbPool) {
         });
 
         const created = await outletsRepo.findOutletWithClient(client, outletId);
+        invalidateAuthCache();
         return mapOutlet(created);
       });
     },
@@ -124,6 +125,7 @@ export function createOutletsService(outletsRepo, dbPool) {
           throw err;
         }
 
+        const updated = await outletsRepo.findOutletWithClient(client, outletId);
         await outletsRepo.writeAuditLog(client, {
           brandId: actor.brandId,
           outletId,
@@ -131,10 +133,15 @@ export function createOutletsService(outletsRepo, dbPool) {
           action: 'OUTLET_UPDATED',
           entityType: 'outlet',
           entityId: outletId,
-          metadata: { updatedFields: Object.keys(input) },
+          metadata: {
+            name: updated?.name || existing.name,
+            code: updated?.code || existing.code,
+            isActive: updated?.is_active,
+            updatedFields: Object.keys(input),
+          },
         });
 
-        const updated = await outletsRepo.findOutletWithClient(client, outletId);
+        invalidateAuthCache();
         return mapOutlet(updated);
       });
     },
@@ -168,6 +175,7 @@ export function createOutletsService(outletsRepo, dbPool) {
             entityId: outletId,
             metadata: { name: existing.name, softDeleted: true },
           });
+          invalidateAuthCache();
           return { id: outletId, deleted: false, deactivated: true };
         }
 
@@ -180,6 +188,7 @@ export function createOutletsService(outletsRepo, dbPool) {
           entityId: outletId,
           metadata: { name: existing.name },
         });
+        invalidateAuthCache();
         return { id: outletId, deleted: true, deactivated: false };
       });
     },

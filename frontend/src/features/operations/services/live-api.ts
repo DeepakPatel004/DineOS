@@ -122,17 +122,23 @@ export function mapApiTable(raw: any): FloorTable {
           preparingCount: 0,
           readyCount: 0,
         },
-        items: (raw.activeOrder.items ?? []).map((it: any) => ({
-          id: it.id,
-          itemId: it.menuItemId ?? it.itemId,
-          nameSnapshot: it.itemNameSnapshot ?? it.nameSnapshot,
-          quantity: it.quantity,
-          unitPriceSnapshot: Number(it.unitPriceSnapshot),
-          taxRateSnapshot: Number(it.taxRateSnapshot),
-          lineTotal: Number(it.lineTotal ?? 0),
-          kotStage: it.kotStage ?? 'NONE',
-          notes: it.notes ?? undefined,
-        })),
+        items: (raw.activeOrder.items ?? []).map((it: any) => {
+          const qty = Number(it.quantity ?? 0);
+          const unitPrice = Number(it.unitPriceSnapshot ?? it.unitPrice ?? 0);
+          const taxRate = Number(it.taxRateSnapshot ?? it.taxRate ?? 0);
+          const computedLineTotal = Number((qty * unitPrice * (1 + taxRate / 100)).toFixed(2));
+          return {
+            id: it.id,
+            itemId: it.menuItemId ?? it.itemId,
+            nameSnapshot: it.itemNameSnapshot ?? it.name ?? it.nameSnapshot,
+            quantity: qty,
+            unitPriceSnapshot: unitPrice,
+            taxRateSnapshot: taxRate,
+            lineTotal: Number(it.lineTotal ?? computedLineTotal),
+            kotStage: it.kotStage ?? (it.status === 'SUBMITTED' ? 'PREPARING' : 'NONE'),
+            notes: it.notes ?? undefined,
+          };
+        }),
         subtotal: Number(raw.activeOrder.subtotal ?? 0),
         taxAmount: Number(raw.activeOrder.taxAmount ?? 0),
         totalAmount: Number(raw.activeOrder.totalAmount ?? 0),
@@ -184,6 +190,8 @@ export function mapApiOrder(raw: any, payments: PaymentRecord[] = []): ManagedOr
       quantity: l.quantity,
       submittedQuantity: l.submittedQuantity ?? 0,
       cancelledQuantity: l.cancelledQuantity ?? 0,
+      unreadyCancellableQty:
+        l.unreadyCancellableQty !== undefined ? Number(l.unreadyCancellableQty) : undefined,
       unitPriceSnapshot: Number(l.unitPriceSnapshot),
       taxRateSnapshot: Number(l.taxRateSnapshot),
       lineTotal: Number(l.lineTotal ?? 0),
@@ -197,6 +205,15 @@ export function mapApiOrder(raw: any, payments: PaymentRecord[] = []): ManagedOr
     },
     billNumber: raw.billNumber ?? undefined,
     billFrozen: Boolean(raw.billFrozen),
+    subtotal: raw.subtotal !== undefined ? Number(raw.subtotal) : undefined,
+    taxAmount: raw.taxAmount !== undefined ? Number(raw.taxAmount) : undefined,
+    totalAmount: raw.totalAmount !== undefined ? Number(raw.totalAmount) : undefined,
+    payableTotal:
+      raw.payableTotal !== undefined
+        ? Number(raw.payableTotal)
+        : raw.totalAmount !== undefined
+          ? Number(raw.totalAmount)
+          : undefined,
     payments,
     kots: Array.isArray(raw.kots)
       ? raw.kots.map((k: any) => ({id: k.id, kotNumber: k.kotNumber, status: k.status}))
@@ -281,6 +298,35 @@ function formatAuditFieldName(field: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const ROUTINE_AUDIT_ACTIONS = new Set([
+  'USER_LOGIN',
+  'USER_LOGOUT',
+  'PIN_UPDATED',
+  'MENU_ITEM_IMAGE_UPDATED',
+  'DISH_IMAGE_UPLOADED',
+  'MENU_IMAGE_UPLOADED',
+  'BILL_GENERATED',
+  'PAYMENT_RECORDED',
+  'RAZORPAY_PAYMENT_VERIFIED',
+  'RAZORPAY_WEBHOOK_CAPTURED',
+  'ORDER_CLOSED',
+]);
+
+function isRoutineAuditEvent(action: string, meta: Record<string, any>): boolean {
+  if (ROUTINE_AUDIT_ACTIONS.has(action)) return true;
+  if (action === 'TABLE_UPDATED') {
+    if (meta.positionOnly === true) return true;
+    if (
+      Array.isArray(meta.updatedFields) &&
+      meta.updatedFields.length > 0 &&
+      meta.updatedFields.every((f: string) => f === 'posX' || f === 'posY')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function formatAuditActionLabel(action: string): string {
   const labels: Record<string, string> = {
     USER_LOGIN: 'Signed In',
@@ -295,6 +341,7 @@ function formatAuditActionLabel(action: string): string {
     OUTLET_CREATED: 'Restaurant Added',
     OUTLET_UPDATED: 'Restaurant Updated',
     OUTLET_DEACTIVATED: 'Restaurant Archived',
+    OUTLET_DELETED: 'Restaurant Removed',
     FLOOR_RENAMED: 'Floor Renamed',
     FLOOR_REMOVED: 'Floor Removed',
     TABLE_CREATED: 'Table Added',
@@ -306,18 +353,26 @@ function formatAuditActionLabel(action: string): string {
     MENU_ITEM_UPDATED: 'Dish Updated',
     MENU_ITEM_DELETED: 'Dish Deleted',
     MENU_ITEM_DEACTIVATED: 'Dish Archived',
+    OUTLET_AVAILABILITY_UPDATED: 'Outlet Availability Changed',
+    MENU_ITEM_IMAGE_UPDATED: 'Dish Photo Updated',
+    DISH_IMAGE_UPLOADED: 'Dish Photo Uploaded',
     MENU_IMAGE_UPLOADED: 'Dish Photo Uploaded',
     INGREDIENT_CREATED: 'Ingredient Added',
     INGREDIENT_UPDATED: 'Ingredient Updated',
-    STOCK_ADJUSTED: 'Stock Updated',
+    INVENTORY_ADJUSTMENT: 'Stock Adjusted',
+    STOCK_ADJUSTED: 'Stock Adjusted',
     RECIPE_UPDATED: 'Recipe Updated',
     ORDER_CREATED: 'Order Opened',
+    ORDER_CANCELLED: 'Order Cancelled',
     KOT_SUBMITTED: 'KOT Sent to Kitchen',
     KOT_STATUS_UPDATED: 'Kitchen Status Changed',
     ITEM_CANCELLED: 'Submitted Item Cancelled',
     BILL_GENERATED: 'Bill Generated',
+    DISCOUNT_UPDATED: 'Order Discount Updated',
     DISCOUNT_APPLIED: 'Order Discount Applied',
     PAYMENT_RECORDED: 'Payment Recorded',
+    RAZORPAY_PAYMENT_VERIFIED: 'Online Payment Verified',
+    RAZORPAY_WEBHOOK_CAPTURED: 'Online Webhook Captured',
     ORDER_CLOSED: 'Order Settled & Closed',
   };
   return (
@@ -349,12 +404,63 @@ function formatAuditDetail(action: string, entityType: string, meta: Record<stri
     const role = meta.targetRole ? ` (${formatAuditRole(meta.targetRole)})` : '';
     return `Switched testing view to ${target}${role}`;
   }
+  if (action === 'SUPER_ADMIN_RESTORED') {
+    return 'Returned session to Super Admin hub';
+  }
+
+  if (action === 'INVENTORY_ADJUSTMENT' || action === 'STOCK_ADJUSTED') {
+    const ingName = meta.ingredientName || 'Ingredient';
+    const qty = meta.quantityDelta !== undefined ? Number(meta.quantityDelta) : null;
+    const prefix = qty !== null ? `${ingName}: ${qty > 0 ? `+${qty}` : qty}` : ingName;
+    const reason = meta.reason ? ` — ${meta.reason}` : '';
+    return `${prefix}${reason}`;
+  }
+
+  if (action === 'RECIPE_UPDATED') {
+    const itemName = meta.itemName || 'Dish';
+    const count = meta.componentCount !== undefined ? ` (${meta.componentCount} ingredients)` : '';
+    return `${itemName} recipe updated${count}`;
+  }
+
+  if (action === 'OUTLET_AVAILABILITY_UPDATED') {
+    const itemName = meta.itemName || 'Dish';
+    return `${itemName} marked ${meta.isAvailable ? 'Available' : 'Unavailable'}`;
+  }
+
+  if (action === 'ITEM_CANCELLED') {
+    const item = meta.itemName || 'Item';
+    const qty = meta.quantity ?? 1;
+    const orderNum = meta.orderNumber ? `${meta.orderNumber} · ` : '';
+    const rev = meta.stockReversed ? ' · Stock reversed' : '';
+    return `${orderNum}${qty}× ${item}${meta.reason ? ` (${meta.reason})` : ''}${rev}`;
+  }
+
+  if (action === 'DISCOUNT_UPDATED' || action === 'DISCOUNT_APPLIED') {
+    const orderNum = meta.orderNumber ? `Order ${meta.orderNumber} · ` : '';
+    if (!meta.discountType || meta.discountType === 'NONE') {
+      return `${orderNum}Discount removed`;
+    }
+    const valStr =
+      meta.discountType === 'PERCENTAGE' || meta.discountType === 'PERCENT'
+        ? `${meta.discountValue}%`
+        : `₹${meta.discountValue}`;
+    return `${orderNum}${valStr} discount applied`;
+  }
 
   if (action === 'INGREDIENT_UPDATED') {
     const ingName = meta.ingredientName || meta.name;
-    if (meta.lowStockThreshold !== undefined) {
-      const scopeLabel = meta.scope === 'OUTLET' ? 'for selected outlet' : 'for all outlets';
-      return `${ingName ? `${ingName}: ` : ''}Alert threshold set to ${meta.lowStockThreshold} (${scopeLabel})`;
+    if (meta.lowStockThreshold !== undefined || (meta.outletThresholdsCount ?? 0) > 0) {
+      const scopeLabel =
+        meta.scope === 'OUTLET'
+          ? 'for selected outlet'
+          : meta.scope === 'DEFAULT_AND_OVERRIDES'
+          ? 'default & per-outlet thresholds updated'
+          : 'for all outlets';
+      const thText =
+        meta.lowStockThreshold !== undefined && meta.lowStockThreshold !== null
+          ? `Threshold set to ${meta.lowStockThreshold} (${scopeLabel})`
+          : scopeLabel;
+      return `${ingName ? `${ingName}: ` : ''}${thText}`;
     }
     if (Array.isArray(meta.updatedFields) && meta.updatedFields.length > 0) {
       const fields = meta.updatedFields.map((f: string) => formatAuditFieldName(f)).join(', ');
@@ -371,7 +477,9 @@ function formatAuditDetail(action: string, entityType: string, meta: Record<stri
   if (meta.seatingCapacity !== undefined) {
     parts.push(`${meta.seatingCapacity} seats`);
   }
-  if (meta.name) {
+  if (meta.fullName) {
+    parts.push(String(meta.fullName));
+  } else if (meta.name) {
     parts.push(String(meta.name));
   }
   if (meta.email) {
@@ -385,6 +493,9 @@ function formatAuditDetail(action: string, entityType: string, meta: Record<stri
   }
   if (meta.basePrice !== undefined) {
     parts.push(`Price: ₹${meta.basePrice}`);
+  }
+  if (meta.discountPercent !== undefined && Number(meta.discountPercent) > 0) {
+    parts.push(`Discount: ${meta.discountPercent}%`);
   }
   if (meta.orderNumber) {
     parts.push(`Order ${meta.orderNumber}`);
@@ -430,11 +541,15 @@ function formatAuditDetail(action: string, entityType: string, meta: Record<stri
 export function mapApiAuditLog(raw: any): AuditLogEntry {
   const meta = raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : {};
   const rawAction = String(raw.action || 'UPDATED').toUpperCase();
+  const routine = isRoutineAuditEvent(rawAction, meta);
   return {
     id: raw.id,
     outletId: raw.outletId ?? 'ALL',
     outletName: raw.outletName ?? null,
     category: classifyAuditCategory(rawAction, raw.entityType),
+    importance: routine ? 'ROUTINE' : 'IMPORTANT',
+    rawAction,
+    positionOnly: Boolean(meta.positionOnly),
     action: formatAuditActionLabel(rawAction),
     detail: formatAuditDetail(rawAction, raw.entityType, meta),
     actorName: raw.actorName ?? 'System',
@@ -726,6 +841,7 @@ export const liveApi = {
       lowStockThreshold: Number(r.lowStockThreshold),
       outletBalances: r.outletBalances ?? {},
       outletThresholds: r.outletThresholds ?? {},
+      outletThresholdOverrides: r.outletThresholdOverrides ?? {},
     }));
   },
 
@@ -743,12 +859,21 @@ export const liveApi = {
       lowStockThreshold: Number(r.lowStockThreshold),
       outletBalances: r.outletBalances ?? {},
       outletThresholds: r.outletThresholds ?? {},
+      outletThresholdOverrides: r.outletThresholdOverrides ?? {},
     };
   },
 
   async updateIngredient(
     ingredientId: string,
-    input: {lowStockThreshold?: number; outletId?: string; name?: string},
+    input: {
+      lowStockThreshold?: number | null;
+      outletId?: string;
+      preserveOutletOverrides?: boolean;
+      outletThresholds?: Array<{outletId: string; lowStockThreshold: number | null}>;
+      name?: string;
+      baseUnit?: BaseUnit;
+      isActive?: boolean;
+    },
   ): Promise<Ingredient> {
     const r = await apiClient.patch<any>(`/api/inventory/ingredients/${ingredientId}`, input);
     return {
@@ -758,6 +883,7 @@ export const liveApi = {
       lowStockThreshold: Number(r.lowStockThreshold),
       outletBalances: r.outletBalances ?? {},
       outletThresholds: r.outletThresholds ?? {},
+      outletThresholdOverrides: r.outletThresholdOverrides ?? {},
     };
   },
 
@@ -903,6 +1029,11 @@ export const liveApi = {
     return mapApiOrder(raw);
   },
 
+  async clearDraftOrderItems(orderId: string): Promise<ManagedOrder> {
+    const raw = await apiClient.delete<any>(`/api/orders/${orderId}/items`);
+    return mapApiOrder(raw);
+  },
+
   async sendToKitchen(orderId: string): Promise<{kot: any; order: ManagedOrder; stockWarnings: any[]}> {
     const res = await apiClient.post<{kot: any; order: any; stockWarnings: any[]}>(
       `/api/orders/${orderId}/send-to-kitchen`,
@@ -1002,6 +1133,7 @@ export const liveApi = {
       createdAt: t.createdAt,
       startedAt: t.startedAt ?? undefined,
       readyAt: t.readyAt ?? undefined,
+      cancelledAt: t.cancelledAt ?? undefined,
       stockDeducted: Boolean(t.stockDeducted),
       lines: (t.lines ?? []).map((l: any) => ({
         id: l.id,
@@ -1031,6 +1163,7 @@ export const liveApi = {
       createdAt: t.createdAt,
       startedAt: t.startedAt ?? undefined,
       readyAt: t.readyAt ?? undefined,
+      cancelledAt: t.cancelledAt ?? undefined,
       stockDeducted: Boolean(t.stockDeducted),
       lines: t.lines ?? [],
     };

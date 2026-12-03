@@ -56,9 +56,29 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
     () =>
       allOutletKots
         .filter((k) => k.status === 'READY' || k.status === 'CANCELLED')
-        .sort((a, b) => new Date(b.readyAt ?? b.createdAt).getTime() - new Date(a.readyAt ?? a.createdAt).getTime()),
+        .sort(
+          (a, b) =>
+            new Date(b.readyAt ?? b.cancelledAt ?? b.createdAt).getTime() -
+            new Date(a.readyAt ?? a.cancelledAt ?? a.createdAt).getTime(),
+        ),
     [allOutletKots],
   );
+
+  // Clear stale inline stock errors once background sync updates/removes/promotes the ticket
+  useEffect(() => {
+    setTicketErrors((prev) => {
+      const next = {...prev};
+      let changed = false;
+      for (const id of Object.keys(next)) {
+        const match = allOutletKots.find((k) => k.id === id);
+        if (!match || match.status !== 'NEW') {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [allOutletKots]);
 
   const handleStartPreparing = async (kot: KitchenTicket) => {
     if (busyTicketIds[kot.id]) return;
@@ -80,6 +100,7 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Stock check failed.';
       setTicketErrors((prev) => ({...prev, [kot.id]: message}));
+      void ticketsQuery.refetch();
       onNotify({
         title: `Cannot start ${kot.kotNumber}`,
         description: message,
@@ -103,9 +124,12 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
         tone: 'success',
       });
     } catch (err) {
+      const message = err instanceof Error ? err.message : 'Invalid KOT state.';
+      setTicketErrors((prev) => ({...prev, [kot.id]: message}));
+      void ticketsQuery.refetch();
       onNotify({
         title: 'Transition rejected',
-        description: err instanceof Error ? err.message : 'Invalid KOT state.',
+        description: message,
         tone: 'error',
       });
     } finally {
@@ -193,21 +217,23 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
           {kot.status === 'NEW' && (
             <button
               type="button"
+              disabled={Boolean(busyTicketIds[kot.id])}
               onClick={() => handleStartPreparing(kot)}
-              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D35] text-sm font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98]"
+              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D35] text-sm font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98] disabled:opacity-60"
             >
               <Flame className="h-4 w-4" />
-              Start Preparing
+              {busyTicketIds[kot.id] ? 'Starting...' : 'Start Preparing'}
             </button>
           )}
           {kot.status === 'PREPARING' && (
             <button
               type="button"
+              disabled={Boolean(busyTicketIds[kot.id])}
               onClick={() => handleMarkReady(kot)}
-              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E8E5A] text-sm font-semibold text-white transition-all hover:bg-[#167347] active:scale-[0.98]"
+              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E8E5A] text-sm font-semibold text-white transition-all hover:bg-[#167347] active:scale-[0.98] disabled:opacity-60"
             >
               <CheckCircle2 className="h-4 w-4" />
-              Mark Ready
+              {busyTicketIds[kot.id] ? 'Marking Ready...' : 'Mark Ready'}
             </button>
           )}
           {kot.status === 'READY' && (
@@ -257,11 +283,15 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => setNowMs(Date.now())}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8]"
+            disabled={ticketsQuery.isFetching}
+            onClick={() => {
+              setNowMs(Date.now());
+              void ticketsQuery.refetch();
+            }}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8] disabled:opacity-60"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Sync
+            <RefreshCw className={`h-3.5 w-3.5 ${ticketsQuery.isFetching ? 'animate-spin' : ''}`} />
+            {ticketsQuery.isFetching ? 'Syncing...' : 'Sync'}
           </button>
         </div>
       </div>

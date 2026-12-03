@@ -24,7 +24,7 @@ interface SelectedTablePanelProps {
   onClose: () => void;
   onStartOrder: (payload: {tableId: string; guestCount: number; notes?: string}) => void;
   onRequestBill: (payload: {tableId: string; orderId: string}) => void;
-  onContinueOrder: (table: FloorTable, intent: 'view' | 'add') => void;
+  onContinueOrder: (table: FloorTable, intent: 'view' | 'add' | 'bill') => void;
 }
 
 const KOT_STAGE_LABEL: Record<string, {label: string; color: string}> = {
@@ -144,8 +144,9 @@ export const SelectedTablePanel: React.FC<SelectedTablePanelProps> = ({
                 <button
                   key={num}
                   type="button"
+                  disabled={isStartingOrder}
                   onClick={() => setGuestCount(num)}
-                  className={`min-h-[44px] min-w-[48px] rounded-lg border font-mono text-sm font-semibold transition-colors tabular-nums ${
+                  className={`min-h-[44px] min-w-[48px] rounded-lg border font-mono text-sm font-semibold transition-colors tabular-nums disabled:opacity-50 ${
                     guestCount === num
                       ? 'border-[#202124] bg-[#202124] text-white'
                       : 'border-[#E5E7EB] bg-white text-[#202124] hover:bg-[#F5F6F8]'
@@ -164,11 +165,12 @@ export const SelectedTablePanel: React.FC<SelectedTablePanelProps> = ({
               <input
                 id="seating-note"
                 type="text"
+                disabled={isStartingOrder}
                 value={seatingNote}
                 onChange={(e) => setSeatingNote(e.target.value)}
                 placeholder="e.g., High chair needed, nut allergy"
                 maxLength={120}
-                className="mt-1.5 h-11 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:outline-none"
+                className="mt-1.5 h-11 w-full rounded-lg border border-[#E5E7EB] bg-white px-3 text-sm text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:outline-none disabled:opacity-60"
               />
             </div>
           </div>
@@ -358,7 +360,7 @@ export const SelectedTablePanel: React.FC<SelectedTablePanelProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={() => onContinueOrder(table, 'view')}
+                onClick={() => onContinueOrder(table, 'bill')}
                 className="mt-2 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D35] px-4 text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98]"
               >
                 <ReceiptText className="h-4 w-4" />

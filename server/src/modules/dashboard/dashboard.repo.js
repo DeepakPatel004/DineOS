@@ -92,7 +92,9 @@ export function createDashboardRepo(dbPool) {
          stock_agg AS (
            SELECT
              oib.outlet_id,
-             COUNT(*) FILTER (WHERE oib.balance <= i.low_stock_threshold)::INT AS low_stock_count
+             COUNT(*) FILTER (
+               WHERE oib.balance <= COALESCE(oib.low_stock_threshold, i.low_stock_threshold)
+             )::INT AS low_stock_count
            FROM outlet_inventory_balance oib
            JOIN ingredient i ON i.id = oib.ingredient_id AND i.is_active = TRUE
            WHERE oib.outlet_id = ANY($2::uuid[])

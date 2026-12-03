@@ -82,6 +82,9 @@ export interface AuditLogEntry {
   outletId: string | 'ALL';
   outletName?: string | null;
   category: 'OUTLET' | 'FLOOR' | 'MENU' | 'INVENTORY' | 'STAFF' | 'ORDER';
+  importance: 'IMPORTANT' | 'ROUTINE';
+  rawAction?: string;
+  positionOnly?: boolean;
   action: string;
   detail: string;
   actorName: string;
@@ -99,6 +102,8 @@ export interface Ingredient {
   outletBalances: Record<string, number>;
   /** Effective per-outlet low-stock alert threshold: outletId -> numeric threshold */
   outletThresholds?: Record<string, number>;
+  /** Explicit per-outlet overrides only: outletId -> custom threshold */
+  outletThresholdOverrides?: Record<string, number>;
 }
 
 export interface RecipeComponent {
@@ -163,6 +168,7 @@ export interface KitchenTicket {
   createdAt: string;
   startedAt?: string;
   readyAt?: string;
+  cancelledAt?: string;
   stockDeducted: boolean;
   lines: KotLine[];
 }
@@ -191,6 +197,7 @@ export interface OrderDiscount {
 export interface ManagedOrderLine extends OrderLineItem {
   submittedQuantity: number;
   cancelledQuantity: number;
+  unreadyCancellableQty?: number;
   categoryDiscountSnapshot: number;
   cancelReason?: string;
 }
@@ -213,6 +220,10 @@ export interface ManagedOrder {
   discount: OrderDiscount;
   billNumber?: string;
   billFrozen: boolean;
+  subtotal?: number;
+  taxAmount?: number;
+  totalAmount?: number;
+  payableTotal?: number;
   payments: PaymentRecord[];
   kots?: Array<{id: string; kotNumber: string; status: KotStatus}>;
 }

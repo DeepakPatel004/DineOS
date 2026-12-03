@@ -51,6 +51,7 @@ function mapOrderDetail({ order, lines, kots, cancellations }) {
       lineTax: toMoneyNumber(lineTax),
       lineTotal: toMoneyNumber(lineTotal),
       kotStage: l.kot_stage,
+      unreadyCancellableQty: Number(l.unready_cancellable_qty ?? 0),
       notes: l.notes,
       createdAt: l.created_at,
     };
@@ -153,6 +154,17 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
       return rows.map((r) => {
         const subtotal = Number(r.subtotal || 0);
         const taxAmount = Number(r.tax_amount || 0);
+        let payableTotal = Number((subtotal + taxAmount).toFixed(2));
+        if (r.bill_payable_amount !== null && r.bill_payable_amount !== undefined) {
+          payableTotal = Number(r.bill_payable_amount);
+        } else if (r.discount_type && r.discount_value !== null && subtotal > 0) {
+          const val = Number(r.discount_value || 0);
+          const ratio =
+            r.discount_type === 'PERCENTAGE'
+              ? Math.max(0, Math.min(1, 1 - val / 100))
+              : Math.max(0, 1 - Math.min(subtotal, val) / subtotal);
+          payableTotal = Number(((subtotal + taxAmount) * ratio).toFixed(2));
+        }
         return {
           id: r.id,
           outletId: r.outlet_id,
@@ -176,7 +188,8 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           itemCount: r.item_count,
           subtotal,
           taxAmount,
-          totalAmount: Number((subtotal + taxAmount).toFixed(2)),
+          totalAmount: payableTotal,
+          payableTotal,
         };
       });
     },
@@ -292,6 +305,20 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
         }
 
         await ordersRepo.updateOrderFields(client, orderId, input);
+        if (input.status === 'CANCELLED') {
+          await ordersRepo.writeAuditLog(client, {
+            brandId: order.brand_id,
+            outletId: order.outlet_id,
+            actorUserId: actor.id,
+            action: 'ORDER_CANCELLED',
+            entityType: 'orders',
+            entityId: orderId,
+            metadata: {
+              orderNumber: order.order_number,
+              orderType: order.order_type,
+            },
+          });
+        }
         const detail = await ordersRepo.getOrderDetail(client, orderId);
         return mapOrderDetail(detail);
       });
@@ -341,6 +368,7 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
         });
 
         if (order.status === 'READY_FOR_BILLING') {
+          await ordersRepo.deleteUnfrozenBill(client, orderId);
           await ordersRepo.updateOrderFields(client, orderId, { status: 'ACTIVE' });
         }
 
@@ -371,11 +399,29 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           );
         }
 
-        if (input.notes !== undefined && line.submitted_quantity > 0 && input.quantity === undefined) {
+        if (
+          input.notes !== undefined &&
+          line.submitted_quantity > 0 &&
+          input.notes !== (line.notes || '')
+        ) {
           throw conflict(
             'ORDER_INVALID_STATE',
             'Notes on an already-submitted line cannot be mutated retroactively.'
           );
+        }
+
+        if (input.quantity !== undefined && input.quantity > line.quantity) {
+          const menuItem = await ordersRepo.findOrderableMenuItem(
+            client,
+            order.outlet_id,
+            line.menu_item_id
+          );
+          if (!menuItem || !menuItem.is_orderable) {
+            throw conflict(
+              'ITEM_UNAVAILABLE',
+              'Menu item is inactive or not available in this outlet.'
+            );
+          }
         }
 
         await ordersRepo.updateOrderLine(client, lineId, input);
@@ -385,7 +431,17 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           input.quantity > line.quantity &&
           order.status === 'READY_FOR_BILLING'
         ) {
+          await ordersRepo.deleteUnfrozenBill(client, orderId);
           await ordersRepo.updateOrderFields(client, orderId, { status: 'ACTIVE' });
+        } else if (
+          input.quantity !== undefined &&
+          input.quantity < line.quantity &&
+          order.status === 'ACTIVE'
+        ) {
+          const readiness = await ordersRepo.checkOrderReadyForBilling(client, orderId);
+          if (!readiness.has_unsubmitted && !readiness.has_unready && readiness.has_active_items) {
+            await ordersRepo.updateOrderFields(client, orderId, { status: 'READY_FOR_BILLING' });
+          }
         }
 
         const detail = await ordersRepo.getOrderDetail(client, orderId);
@@ -416,6 +472,34 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
         }
 
         await ordersRepo.deleteOrderLine(client, lineId);
+        if (order.status === 'ACTIVE') {
+          const readiness = await ordersRepo.checkOrderReadyForBilling(client, orderId);
+          if (!readiness.has_unsubmitted && !readiness.has_unready && readiness.has_active_items) {
+            await ordersRepo.updateOrderFields(client, orderId, { status: 'READY_FOR_BILLING' });
+          }
+        }
+        const detail = await ordersRepo.getOrderDetail(client, orderId);
+        return mapOrderDetail(detail);
+      });
+    },
+
+    async clearDraftItems({ actor, orderId }) {
+      return withTransaction(dbPool, async (client) => {
+        const order = await lockAccessibleOrder(client, orderId, actor);
+        if (order.status === 'CLOSED' || order.status === 'CANCELLED') {
+          throw conflict('ORDER_CLOSED', `Cannot clear items from a ${order.status} order.`);
+        }
+        if (order.bill_frozen) {
+          throw conflict('BILL_FROZEN', 'Cannot modify items after payment has started.');
+        }
+
+        await ordersRepo.clearDraftOrderLines(client, orderId);
+        if (order.status === 'ACTIVE') {
+          const readiness = await ordersRepo.checkOrderReadyForBilling(client, orderId);
+          if (!readiness.has_unsubmitted && !readiness.has_unready && readiness.has_active_items) {
+            await ordersRepo.updateOrderFields(client, orderId, { status: 'READY_FOR_BILLING' });
+          }
+        }
         const detail = await ordersRepo.getOrderDetail(client, orderId);
         return mapOrderDetail(detail);
       });
@@ -443,15 +527,7 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
         });
 
         if (idem.replay) {
-          async function lockAccessibleOrder(client, orderId, actor) {
-    const order = await ordersRepo.lockOrderById(client, orderId);
-    if (!order || !actor.accessibleOutletIds.includes(order.outlet_id)) {
-      throw notFound('Order not found.');
-    }
-    return order;
-  }
-
-  return {
+          return {
             statusCode: idem.status,
             data: idem.body,
             replayed: true,
@@ -481,8 +557,23 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           throw badRequest('EMPTY_ORDER', 'No unsubmitted items to send to kitchen.');
         }
 
-        // Gather current recipe components for unsubmitted items
+        // Gather current recipe components for unsubmitted items & verify all items remain orderable
         const itemIds = [...new Set(unsubmitted.map((u) => u.line.menu_item_id))];
+        const orderableRows = await ordersRepo.findOrderableMenuItemsByIds(
+          client,
+          order.outlet_id,
+          itemIds
+        );
+        const orderableById = new Map(orderableRows.map((row) => [row.menu_item_id, row]));
+        for (const { line } of unsubmitted) {
+          const itemCheck = orderableById.get(line.menu_item_id);
+          if (!itemCheck || !itemCheck.is_orderable) {
+            throw conflict(
+              'ITEM_UNAVAILABLE',
+              `${line.item_name_snapshot} is no longer available in this outlet. Remove it from the draft before sending to kitchen.`
+            );
+          }
+        }
         const recipeRows = await ordersRepo.findRecipeComponentsForItems(client, itemIds);
         const recipesByItem = new Map();
         const neededByIngredient = new Map();
@@ -711,16 +802,35 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
 
         await ordersRepo.incrementOrderLineCancelled(client, lineId, input.quantity);
 
+        let reversedAny = false;
         for (const kotId of touchedKotIds) {
           const activeRemaining = await ordersRepo.getKotActiveRemaining(client, kotId);
           if (activeRemaining === 0) {
             await ordersRepo.markKotCancelled(client, kotId);
           }
         }
+        reversedAny = cancellableKotLines.some((kl) => kl.kot_status === 'PREPARING' && kl.stock_posted_at !== null);
 
-        // If all remaining active units on the order are now READY, advance order to READY_FOR_BILLING
+        await ordersRepo.writeAuditLog(client, {
+          brandId: order.brand_id,
+          outletId: order.outlet_id,
+          actorUserId: actor.id,
+          action: 'ITEM_CANCELLED',
+          entityType: 'order_line',
+          entityId: lineId,
+          metadata: {
+            orderId,
+            orderNumber: order.order_number,
+            itemName: line.item_name_snapshot,
+            quantity: input.quantity,
+            reason: input.reason,
+            stockReversed: reversedAny,
+          },
+        });
+
+        // Reconcile READY_FOR_BILLING / ACTIVE after cancellation
+        const readiness = await ordersRepo.checkOrderReadyForBilling(client, orderId);
         if (order.status === 'ACTIVE') {
-          const readiness = await ordersRepo.checkOrderReadyForBilling(client, orderId);
           if (!readiness.has_unsubmitted && !readiness.has_unready && readiness.has_active_items) {
             await ordersRepo.updateOrderFields(client, orderId, { status: 'READY_FOR_BILLING' });
           } else if (!readiness.has_active_items) {
@@ -728,6 +838,9 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           }
         } else if (order.status === 'READY_FOR_BILLING') {
           await ordersRepo.deleteUnfrozenBill(client, orderId);
+          if (!readiness.has_active_items || readiness.has_unready || readiness.has_unsubmitted) {
+            await ordersRepo.updateOrderFields(client, orderId, { status: 'ACTIVE' });
+          }
         }
 
         const detail = await ordersRepo.getOrderDetail(client, orderId);

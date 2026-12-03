@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -9,8 +9,10 @@ import {
   Minus,
   Pencil,
   Plus,
+  RotateCcw,
   Save,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -29,6 +31,7 @@ interface InventoryScreenProps {
   outletId: string;
   outletName: string;
   outlets?: Outlet[];
+  requestedScope?: {scope: 'ALL' | string; nonce: number} | null;
   onSelectOutlet?: (outletId: string) => void;
   currentUser: StaffUser;
   revision: number;
@@ -53,6 +56,7 @@ const MOVEMENT_LABELS: Record<MovementType, {label: string; toneClass: string}> 
 export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   outletId,
   outlets = [],
+  requestedScope,
   onSelectOutlet,
   onMutated,
   onNotify,
@@ -60,18 +64,27 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   const effectiveOutlets = useMemo<Outlet[]>(() => outlets, [outlets]);
 
   // 'ALL' shows every restaurant's stock separately side-by-side; or select a single restaurant
-  const [viewScope, setViewScope] = useState<'ALL' | string>('ALL');
+  const [viewScope, setViewScope] = useState<'ALL' | string>(() => requestedScope?.scope ?? 'ALL');
   const [activeTab, setActiveTab] = useState<InventoryTab>('stock');
   const [search, setSearch] = useState('');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
+
+  const lastSyncedNonceRef = useRef<number | null>(requestedScope?.nonce ?? null);
+  useEffect(() => {
+    if (requestedScope && requestedScope.nonce !== lastSyncedNonceRef.current) {
+      lastSyncedNonceRef.current = requestedScope.nonce;
+      setViewScope(requestedScope.scope);
+    }
+  }, [requestedScope]);
 
   // Stock restock / manual adjustment modal state
   const [adjustTarget, setAdjustTarget] = useState<Ingredient | null>(null);
   const [adjustMode, setAdjustMode] = useState<'ADDITION' | 'MANUAL_ADJUSTMENT'>('ADDITION');
   const [adjustTargetOutlet, setAdjustTargetOutlet] = useState<'ALL' | string>('ALL');
-  const [adjustDirection, setAdjustDirection] = useState<'in' | 'out'>('in');
+  const [adjustDirection, setAdjustDirection] = useState<'in' | 'out' | 'exact'>('in');
   const [adjustQty, setAdjustQty] = useState('500');
   const [adjustReason, setAdjustReason] = useState('');
+  const [isAdjustSubmitting, setIsAdjustSubmitting] = useState(false);
 
   // Add ingredient modal state
   const [isAddIngredientOpen, setIsAddIngredientOpen] = useState(false);
@@ -80,11 +93,15 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   const [newIngThreshold, setNewIngThreshold] = useState('300');
   const [newIngOpeningScope, setNewIngOpeningScope] = useState<'ALL' | string>('ALL');
   const [newIngOpening, setNewIngOpening] = useState('1000');
+  const [isCreatingIng, setIsCreatingIng] = useState(false);
 
-  // Inline threshold edit state (All Outlets or specific outlet)
-  const [editingThresholdId, setEditingThresholdId] = useState<string | null>(null);
-  const [thresholdScope, setThresholdScope] = useState<'ALL' | string>('ALL');
-  const [thresholdDraft, setThresholdDraft] = useState('');
+  // Unified Per-Outlet & Global Threshold Editor Modal
+  const [thresholdModalIng, setThresholdModalIng] = useState<Ingredient | null>(null);
+  const [thresholdFocusOutletId, setThresholdFocusOutletId] = useState<string | null>(null);
+  const [defaultThresholdDraft, setDefaultThresholdDraft] = useState('');
+  const [outletThresholdDrafts, setOutletThresholdDrafts] = useState<Record<string, string>>({});
+  const [applyDefaultToAll, setApplyDefaultToAll] = useState(false);
+  const [isSavingThresholds, setIsSavingThresholds] = useState(false);
 
   // Recipe editor state
   const [selectedDishId, setSelectedDishId] = useState<string>('');
@@ -101,19 +118,20 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
   const ingredientsQuery = useQuery({
     queryKey: ['inventory-ingredients'],
     queryFn: () => liveApi.listIngredients(),
-    staleTime: 15_000,
+    staleTime: 10_000,
+    refetchInterval: 15_000,
   });
 
   const menuItemsQuery = useQuery({
     queryKey: ['menu-items-brand'],
     queryFn: () => liveApi.listBrandMenuItems(true),
-    staleTime: 30_000,
+    staleTime: 20_000,
   });
 
   const recipesQuery = useQuery({
     queryKey: ['inventory-recipes'],
     queryFn: () => liveApi.listAllRecipes(),
-    staleTime: 30_000,
+    staleTime: 20_000,
   });
 
   const ledgerQuery = useQuery({
@@ -129,7 +147,8 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     },
     enabled: effectiveOutlets.length > 0,
-    staleTime: 10_000,
+    staleTime: 8_000,
+    refetchInterval: 15_000,
   });
 
   const displayedOutlets = useMemo(() => {
@@ -154,7 +173,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
   // Sync draft when recipes finish loading initially
   useEffect(() => {
-    if (selectedDishId && !recipeDirty && recipesMap[selectedDishId]) {
+    if (selectedDishId && !recipeDirty) {
       setRecipeDraft([...(recipesMap[selectedDishId] ?? [])]);
     }
   }, [recipesMap, selectedDishId, recipeDirty]);
@@ -224,25 +243,34 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
     setAdjustReason(mode === 'ADDITION' ? 'Vendor restock delivery' : '');
   };
 
+  const openThresholdModal = (ing: Ingredient, focusOutlet: string | null = null) => {
+    setThresholdModalIng(ing);
+    setThresholdFocusOutletId(focusOutlet);
+    setDefaultThresholdDraft(String(ing.lowStockThreshold));
+    const initialOverrides: Record<string, string> = {};
+    for (const o of effectiveOutlets) {
+      const overrideVal = ing.outletThresholdOverrides?.[o.id];
+      initialOverrides[o.id] = overrideVal !== undefined ? String(overrideVal) : '';
+    }
+    setOutletThresholdDrafts(initialOverrides);
+    setApplyDefaultToAll(false);
+  };
+
   const handleSubmitAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adjustTarget) return;
+    if (!adjustTarget || isAdjustSubmitting) return;
     const numericQty = Number(adjustQty);
-    if (!Number.isFinite(numericQty) || numericQty <= 0) {
+    if (!Number.isFinite(numericQty) || (adjustDirection === 'exact' ? numericQty < 0 : numericQty <= 0)) {
       onNotify({
         title: 'Invalid quantity',
-        description: 'Enter a positive numeric quantity.',
+        description:
+          adjustDirection === 'exact'
+            ? 'Exact stock count cannot be negative.'
+            : 'Enter a positive numeric quantity.',
         tone: 'error',
       });
       return;
     }
-
-    const signedDelta =
-      adjustMode === 'ADDITION'
-        ? numericQty
-        : adjustDirection === 'in'
-          ? numericQty
-          : -numericQty;
 
     const targetOutlets =
       adjustTargetOutlet === 'ALL'
@@ -251,15 +279,38 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
 
     if (targetOutlets.length === 0) return;
 
+    setIsAdjustSubmitting(true);
+    let appliedCount = 0;
+    let lastDelta = 0;
     try {
       for (const target of targetOutlets) {
+        const currentBal = adjustTarget.outletBalances[target.id] ?? 0;
+        const deltaForOutlet =
+          adjustMode === 'ADDITION'
+            ? numericQty
+            : adjustDirection === 'exact'
+              ? Number((numericQty - currentBal).toFixed(3))
+              : adjustDirection === 'in'
+                ? numericQty
+                : -numericQty;
+
+        if (deltaForOutlet === 0) continue;
+        lastDelta = deltaForOutlet;
+
         await liveApi.adjustStock({
           outletId: target.id,
           ingredientId: adjustTarget.id,
-          quantityDelta: signedDelta,
+          quantityDelta: deltaForOutlet,
           movementType: adjustMode,
-          reason: adjustReason || (adjustMode === 'ADDITION' ? 'Vendor restock delivery' : 'Manual adjustment'),
+          reason:
+            adjustReason.trim() ||
+            (adjustMode === 'ADDITION'
+              ? 'Vendor restock delivery'
+              : adjustDirection === 'exact'
+                ? 'Physical stock audit recount'
+                : 'Manual adjustment'),
         });
+        appliedCount++;
       }
       await Promise.all([ingredientsQuery.refetch(), ledgerQuery.refetch()]);
       onMutated();
@@ -268,23 +319,37 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
           ? `all ${targetOutlets.length} restaurants`
           : targetOutlets[0].name;
       onNotify({
-        title: `${adjustTarget.name} updated`,
-        description: `${signedDelta > 0 ? '+' : ''}${signedDelta} ${adjustTarget.baseUnit} recorded for ${targetLabel}.`,
-        tone: 'success',
+        title: appliedCount === 0 ? 'No stock change needed' : `${adjustTarget.name} updated`,
+        description:
+          appliedCount === 0
+            ? `Balance already matches ${numericQty} ${adjustTarget.baseUnit}.`
+            : adjustDirection === 'exact'
+              ? `Balance set to ${numericQty} ${adjustTarget.baseUnit} for ${targetLabel}.`
+              : `${lastDelta > 0 ? '+' : ''}${lastDelta} ${adjustTarget.baseUnit} recorded for ${targetLabel}.`,
+        tone: appliedCount === 0 ? 'info' : 'success',
       });
       setAdjustTarget(null);
     } catch (err) {
+      if (appliedCount > 0) {
+        await Promise.all([ingredientsQuery.refetch(), ledgerQuery.refetch()]);
+        onMutated();
+      }
       onNotify({
         title: 'Stock adjustment rejected',
         description: err instanceof Error ? err.message : 'Unable to adjust stock.',
         tone: 'error',
       });
+    } finally {
+      setIsAdjustSubmitting(false);
     }
   };
 
   const handleCreateIngredient = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCreatingIng) return;
     const openingQty = Math.max(0, Number(newIngOpening) || 0);
+    const thresholdVal = Math.max(0, Number(newIngThreshold) || 100);
+    setIsCreatingIng(true);
     try {
       const openingBalances =
         newIngOpeningScope === 'ALL'
@@ -294,7 +359,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
       const created = await liveApi.createIngredient({
         name: newIngName,
         baseUnit: newIngUnit,
-        lowStockThreshold: Number(newIngThreshold) || 100,
+        lowStockThreshold: thresholdVal,
         openingBalances,
       });
 
@@ -318,39 +383,79 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
         description: err instanceof Error ? err.message : 'Check ingredient details.',
         tone: 'error',
       });
+    } finally {
+      setIsCreatingIng(false);
     }
   };
 
-  const handleSaveThreshold = async (ingredientId: string) => {
-    const num = Number(thresholdDraft);
-    if (!Number.isFinite(num) || num < 0) return;
-    try {
-      const targetOutletId = thresholdScope === 'ALL' ? undefined : thresholdScope;
-      const updated = await liveApi.updateIngredient(ingredientId, {
-        lowStockThreshold: num,
-        outletId: targetOutletId,
+  const handleSaveThresholds = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!thresholdModalIng || isSavingThresholds) return;
+    const parsedDefault = Number(defaultThresholdDraft);
+    if (!Number.isFinite(parsedDefault) || parsedDefault < 0 || defaultThresholdDraft.trim() === '') {
+      onNotify({
+        title: 'Invalid default threshold',
+        description: 'Enter a valid number (0 or higher) for All Outlets default.',
+        tone: 'error',
       });
-      setEditingThresholdId(null);
+      return;
+    }
+
+    const outletOverridesPayload: Array<{outletId: string; lowStockThreshold: number | null}> = [];
+    if (!applyDefaultToAll) {
+      for (const o of effectiveOutlets) {
+        const raw = (outletThresholdDrafts[o.id] ?? '').trim();
+        if (raw === '') {
+          outletOverridesPayload.push({outletId: o.id, lowStockThreshold: null});
+        } else {
+          const val = Number(raw);
+          if (!Number.isFinite(val) || val < 0) {
+            onNotify({
+              title: `Invalid threshold for ${o.name}`,
+              description: 'Leave blank to use default, or enter 0 or higher.',
+              tone: 'error',
+            });
+            return;
+          }
+          outletOverridesPayload.push({outletId: o.id, lowStockThreshold: val});
+        }
+      }
+    }
+
+    setIsSavingThresholds(true);
+    try {
+      const updated = await liveApi.updateIngredient(thresholdModalIng.id, {
+        lowStockThreshold: parsedDefault,
+        preserveOutletOverrides: !applyDefaultToAll,
+        ...(applyDefaultToAll ? {} : {outletThresholds: outletOverridesPayload}),
+      });
+      setThresholdModalIng(null);
       await ingredientsQuery.refetch();
       onMutated();
-      const scopeName = targetOutletId
-        ? effectiveOutlets.find((o) => o.id === targetOutletId)?.name ?? 'Selected outlet'
-        : 'All Outlets';
+      const customCount = Object.keys(updated.outletThresholdOverrides ?? {}).length;
       onNotify({
-        title: `${updated.name} threshold updated`,
-        description: `Low-stock alert set to ${num} ${updated.baseUnit} (${scopeName}).`,
-        tone: 'info',
+        title: `${updated.name} alert thresholds saved`,
+        description: applyDefaultToAll
+          ? `Applied ${parsedDefault} ${updated.baseUnit} uniformly across all outlets.`
+          : `Default ${parsedDefault} ${updated.baseUnit}${customCount > 0 ? ` · ${customCount} outlet override(s) active` : ''}.`,
+        tone: 'success',
       });
     } catch (err) {
       onNotify({
         title: 'Update failed',
-        description: err instanceof Error ? err.message : 'Invalid threshold.',
+        description: err instanceof Error ? err.message : 'Unable to save thresholds.',
         tone: 'error',
       });
+    } finally {
+      setIsSavingThresholds(false);
     }
   };
 
   const handleSelectDishForRecipe = (dishId: string) => {
+    if (recipeDirty && dishId !== selectedDish?.id) {
+      const discard = window.confirm('You have unsaved recipe changes for the current dish. Discard them?');
+      if (!discard) return;
+    }
     setSelectedDishId(dishId);
     setRecipeDraft([...(recipesMap[dishId] ?? [])]);
     setRecipeDirty(false);
@@ -600,93 +705,40 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                         </div>
                       </td>
 
-                      {/* Editable Low-Stock Alert Threshold (All Outlets or Outlet-Specific) */}
+                      {/* Low-Stock Alert Threshold (Global + Per-Outlet Modal Trigger) */}
                       <td className="px-3 py-2.5 text-right font-mono text-xs text-[#737780] tabular-nums">
-                        {editingThresholdId === ing.id ? (
-                          <div className="inline-flex flex-col items-end gap-1">
-                            <div className="inline-flex items-center justify-end gap-1">
-                              <select
-                                aria-label={`Threshold scope for ${ing.name}`}
-                                value={thresholdScope}
-                                onChange={(e) => {
-                                  const nextScope = e.target.value;
-                                  setThresholdScope(nextScope);
-                                  setThresholdDraft(
-                                    String(
-                                      nextScope === 'ALL'
-                                        ? ing.lowStockThreshold
-                                        : getThresholdForOutlet(ing, nextScope),
-                                    ),
-                                  );
-                                }}
-                                className="h-7 max-w-[130px] rounded border border-[#D1D5DB] bg-white px-1.5 font-sans text-[11px] font-medium text-[#202124] focus:border-[#E85D35] focus:outline-none"
-                              >
-                                <option value="ALL">All Outlets</option>
-                                {effectiveOutlets.map((o) => (
-                                  <option key={o.id} value={o.id}>
-                                    {o.name}
-                                  </option>
-                                ))}
-                              </select>
-                              <input
-                                type="number"
-                                min={0}
-                                step="any"
-                                value={thresholdDraft}
-                                onChange={(e) => setThresholdDraft(e.target.value)}
-                                className="h-7 w-20 rounded border border-[#E85D35] bg-white px-1.5 text-right font-mono text-xs text-[#202124] focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleSaveThreshold(ing.id)}
-                                className="h-7 rounded bg-[#202124] px-2 font-sans text-[11px] font-semibold text-white"
-                              >
-                                Save
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingThresholdId(null)}
-                                className="h-7 rounded border border-[#E5E7EB] px-1.5 text-[11px] text-[#737780]"
-                              >
-                                ×
-                              </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openThresholdModal(ing, viewScope === 'ALL' ? null : viewScope)
+                          }
+                          title="Configure global & per-outlet low-stock alert thresholds"
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-[#F5F6F8] hover:text-[#202124]"
+                        >
+                          <span>
+                            {(viewScope === 'ALL'
+                              ? ing.lowStockThreshold
+                              : getThresholdForOutlet(ing, viewScope)
+                            ).toLocaleString('en-IN')}{' '}
+                            {ing.baseUnit}
+                          </span>
+                          <Pencil className="h-3 w-3 opacity-60" />
+                        </button>
+                        {viewScope === 'ALL' &&
+                          Object.keys(ing.outletThresholdOverrides ?? {}).length > 0 && (
+                            <div className="mt-0.5 text-[10px] font-sans font-medium text-[#1D4ED8]">
+                              {Object.keys(ing.outletThresholdOverrides ?? {}).length} custom outlet(s)
                             </div>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const defaultScope = viewScope === 'ALL' ? 'ALL' : viewScope;
-                              setEditingThresholdId(ing.id);
-                              setThresholdScope(defaultScope);
-                              setThresholdDraft(
-                                String(
-                                  defaultScope === 'ALL'
-                                    ? ing.lowStockThreshold
-                                    : getThresholdForOutlet(ing, defaultScope),
-                                ),
-                              );
-                            }}
-                            title="Edit low-stock alert threshold (all outlets or per outlet)"
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-[#F5F6F8] hover:text-[#202124]"
-                          >
-                            <span>
-                              {(viewScope === 'ALL'
-                                ? ing.lowStockThreshold
-                                : getThresholdForOutlet(ing, viewScope)
-                              ).toLocaleString('en-IN')}{' '}
-                              {ing.baseUnit}
-                            </span>
-                            <Pencil className="h-3 w-3 opacity-60" />
-                          </button>
-                        )}
+                          )}
                       </td>
 
                       {/* Separate Stock Column per Restaurant */}
                       {displayedOutlets.map((o) => {
                         const bal = ing.outletBalances[o.id] ?? 0;
                         const outletThreshold = getThresholdForOutlet(ing, o.id);
-                        const isOverridden = outletThreshold !== ing.lowStockThreshold;
+                        const isOverridden =
+                          ing.outletThresholdOverrides?.[o.id] !== undefined ||
+                          outletThreshold !== ing.lowStockThreshold;
                         const isZero = bal <= 0;
                         const isLow = bal <= outletThreshold;
                         return (
@@ -697,19 +749,18 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                             <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditingThresholdId(ing.id);
-                                  setThresholdScope(o.id);
-                                  setThresholdDraft(String(outletThreshold));
-                                }}
+                                onClick={() => openThresholdModal(ing, o.id)}
                                 title={`Edit alert threshold for ${o.name}`}
-                                className={`rounded px-1 py-0.5 font-mono text-[10px] transition-colors hover:bg-[#ECEEF2] ${
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors hover:bg-[#ECEEF2] ${
                                   isOverridden
                                     ? 'bg-[#EFF6FF] font-semibold text-[#1D4ED8]'
                                     : 'text-[#737780]'
                                 }`}
                               >
-                                Min {outletThreshold.toLocaleString('en-IN')} {ing.baseUnit}
+                                <span>
+                                  Min {outletThreshold.toLocaleString('en-IN')} {ing.baseUnit}
+                                </span>
+                                <Pencil className="h-2.5 w-2.5 opacity-60" />
                               </button>
                               {isZero ? (
                                 <span className="inline-flex rounded border border-[#F5C3B3] bg-[#FFF4F0] px-1.5 py-0.5 text-[10px] font-semibold text-[#E85D35]">
@@ -791,7 +842,14 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                     }`}
                   >
                     <div className="min-w-0 pr-2">
-                      <div className="truncate text-xs font-semibold">{dish.name}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold">{dish.name}</span>
+                        {!dish.isActive && (
+                          <span className="shrink-0 rounded border border-[#E5E7EB] bg-[#F5F6F8] px-1 py-0.2 text-[9px] font-semibold text-[#737780]">
+                            Disabled
+                          </span>
+                        )}
+                      </div>
                       <div className="mt-0.5 text-[11px] text-[#737780]">
                         {count} {count === 1 ? 'item' : 'items'}
                       </div>
@@ -930,7 +988,8 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                       </select>
                       <input
                         type="number"
-                        min={1}
+                        min={0.001}
+                        step="any"
                         value={newIngQty}
                         onChange={(e) => setNewIngQty(e.target.value)}
                         placeholder="Qty"
@@ -978,6 +1037,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                     {id: 'ADDITION', label: 'Restock'},
                     {id: 'MANUAL_ADJUSTMENT', label: 'Adjust'},
                     {id: 'CANCEL_REVERSAL', label: 'Reversal'},
+                    {id: 'OPENING', label: 'Opening'},
                   ] as Array<{id: 'ALL' | MovementType; label: string}>
                 ).map((opt) => (
                   <button
@@ -1151,28 +1211,44 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
             </div>
 
             {adjustMode === 'MANUAL_ADJUSTMENT' && (
-              <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-lg bg-[#F5F6F8] p-1">
+              <div className="mt-4 grid grid-cols-3 gap-1.5 rounded-lg bg-[#F5F6F8] p-1">
                 <button
                   type="button"
                   onClick={() => setAdjustDirection('out')}
-                  className={`h-9 rounded-md text-xs font-semibold transition-colors ${
+                  className={`h-9 rounded-md px-2 text-xs font-semibold transition-colors ${
                     adjustDirection === 'out'
                       ? 'bg-white text-[#E85D35] shadow-xs'
                       : 'text-[#737780] hover:text-[#202124]'
                   }`}
                 >
-                  Deduct (Spoilage / Audit)
+                  Deduct (-)
                 </button>
                 <button
                   type="button"
                   onClick={() => setAdjustDirection('in')}
-                  className={`h-9 rounded-md text-xs font-semibold transition-colors ${
+                  className={`h-9 rounded-md px-2 text-xs font-semibold transition-colors ${
                     adjustDirection === 'in'
                       ? 'bg-white text-[#1E8E5A] shadow-xs'
                       : 'text-[#737780] hover:text-[#202124]'
                   }`}
                 >
-                  Add (Count Correction)
+                  Add (+)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdjustDirection('exact');
+                    if (adjustTargetOutlet !== 'ALL') {
+                      setAdjustQty(String(adjustTarget.outletBalances[adjustTargetOutlet] ?? 0));
+                    }
+                  }}
+                  className={`h-9 rounded-md px-2 text-xs font-semibold transition-colors ${
+                    adjustDirection === 'exact'
+                      ? 'bg-white text-[#202124] shadow-xs'
+                      : 'text-[#737780] hover:text-[#202124]'
+                  }`}
+                >
+                  Set Exact Count
                 </button>
               </div>
             )}
@@ -1180,11 +1256,14 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
             <div className="mt-4 space-y-3">
               <div>
                 <label className="block text-xs font-medium text-[#202124]">
-                  Quantity per Selected Restaurant ({adjustTarget.baseUnit})
+                  {adjustDirection === 'exact'
+                    ? `Target Exact Balance per Selected Restaurant (${adjustTarget.baseUnit})`
+                    : `Quantity per Selected Restaurant (${adjustTarget.baseUnit})`}
                 </label>
                 <input
                   type="number"
-                  min={1}
+                  min={adjustDirection === 'exact' ? 0 : 0.001}
+                  step="any"
                   required
                   value={adjustQty}
                   onChange={(e) => setAdjustQty(e.target.value)}
@@ -1210,18 +1289,22 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={isAdjustSubmitting}
                 onClick={() => setAdjustTarget(null)}
-                className="h-10 rounded-lg border border-[#E5E7EB] px-4 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8]"
+                className="h-10 rounded-lg border border-[#E5E7EB] px-4 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8] disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="h-10 rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28]"
+                disabled={isAdjustSubmitting}
+                className="h-10 rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28] disabled:opacity-50"
               >
-                {adjustTargetOutlet === 'ALL'
-                  ? 'Save for All Restaurants'
-                  : `Save for ${getOutletName(adjustTargetOutlet)}`}
+                {isAdjustSubmitting
+                  ? 'Saving...'
+                  : adjustTargetOutlet === 'ALL'
+                    ? 'Save for All Restaurants'
+                    : `Save for ${getOutletName(adjustTargetOutlet)}`}
               </button>
             </div>
           </form>
@@ -1290,7 +1373,8 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                   </label>
                   <input
                     type="number"
-                    min={1}
+                    min={0}
+                    step="any"
                     required
                     value={newIngThreshold}
                     onChange={(e) => setNewIngThreshold(e.target.value)}
@@ -1325,6 +1409,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
                   <input
                     type="number"
                     min={0}
+                    step="any"
                     required
                     value={newIngOpening}
                     onChange={(e) => setNewIngOpening(e.target.value)}
@@ -1337,16 +1422,177 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={isCreatingIng}
                 onClick={() => setIsAddIngredientOpen(false)}
-                className="h-10 rounded-lg border border-[#E5E7EB] px-4 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8]"
+                className="h-10 rounded-lg border border-[#E5E7EB] px-4 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8] disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="h-10 rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28]"
+                disabled={isCreatingIng}
+                className="h-10 rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28] disabled:opacity-50"
               >
-                Create Ingredient
+                {isCreatingIng ? 'Creating...' : 'Create Ingredient'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Unified Per-Outlet & Global Low-Stock Thresholds Modal */}
+      {thresholdModalIng && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#202124]/50 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveThresholds}
+            className="w-full max-w-lg rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-[#E85D35]">
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Low-Stock Alert Thresholds
+                </div>
+                <h2 className="mt-0.5 font-[family-name:var(--font-display)] text-base font-bold text-[#202124]">
+                  {thresholdModalIng.name} ({thresholdModalIng.baseUnit})
+                </h2>
+                <p className="mt-0.5 text-xs text-[#737780]">
+                  Set a brand-wide default and customize individual restaurants independently.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setThresholdModalIng(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#737780] hover:bg-[#F5F6F8]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-[#E5E7EB] bg-[#F5F6F8] p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#202124]">
+                    All Outlets Default ({thresholdModalIng.baseUnit})
+                  </label>
+                  <p className="text-[11px] text-[#737780]">
+                    Used by any restaurant without a custom threshold.
+                  </p>
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  required
+                  value={defaultThresholdDraft}
+                  onChange={(e) => setDefaultThresholdDraft(e.target.value)}
+                  className="h-9 w-28 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-right font-mono text-sm font-semibold text-[#202124] focus:border-[#E85D35] focus:outline-none"
+                />
+              </div>
+
+              <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-xs text-[#202124]">
+                <input
+                  type="checkbox"
+                  checked={applyDefaultToAll}
+                  onChange={(e) => setApplyDefaultToAll(e.target.checked)}
+                  className="h-4 w-4 rounded border-[#D1D5DB] text-[#E85D35] focus:ring-[#E85D35]"
+                />
+                <span>Apply this default uniformly to all restaurants (clear custom overrides)</span>
+              </label>
+            </div>
+
+            {!applyDefaultToAll && effectiveOutlets.length > 0 && (
+              <div className="mt-4 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
+                  Per-Outlet Custom Thresholds (Optional)
+                </div>
+                <div className="max-h-60 space-y-2 overflow-y-auto pr-1 dine-scroll">
+                  {effectiveOutlets.map((o) => {
+                    const customDraft = outletThresholdDrafts[o.id] ?? '';
+                    const bal = thresholdModalIng.outletBalances[o.id] ?? 0;
+                    const isFocused = thresholdFocusOutletId === o.id;
+                    const hasCustom = customDraft.trim() !== '';
+                    return (
+                      <div
+                        key={o.id}
+                        className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 ${
+                          isFocused
+                            ? 'border-[#E85D35] bg-[#FFF8F5]'
+                            : 'border-[#E5E7EB] bg-white'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#202124]">
+                            <span>{o.name}</span>
+                            {hasCustom && (
+                              <span className="rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D4ED8]">
+                                Custom
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 font-mono text-[11px] text-[#737780]">
+                            Current stock: {bal.toLocaleString('en-IN')} {thresholdModalIng.baseUnit}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            autoFocus={isFocused}
+                            value={customDraft}
+                            placeholder={`Default (${defaultThresholdDraft || thresholdModalIng.lowStockThreshold})`}
+                            onChange={(e) =>
+                              setOutletThresholdDrafts((prev) => ({
+                                ...prev,
+                                [o.id]: e.target.value,
+                              }))
+                            }
+                            className="h-9 w-28 rounded-lg border border-[#E5E7EB] px-2.5 text-right font-mono text-xs text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={!hasCustom}
+                            onClick={() =>
+                              setOutletThresholdDrafts((prev) => ({
+                                ...prev,
+                                [o.id]: '',
+                              }))
+                            }
+                            title="Use All Outlets default"
+                            className="flex h-9 items-center gap-1 rounded-lg border border-[#E5E7EB] px-2 text-[11px] font-medium text-[#737780] hover:bg-[#F5F6F8] hover:text-[#202124] disabled:opacity-40"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Default
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSavingThresholds}
+                onClick={() => setThresholdModalIng(null)}
+                className="h-10 rounded-lg border border-[#E5E7EB] px-4 text-xs font-medium text-[#202124] hover:bg-[#F5F6F8] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingThresholds}
+                className="h-10 rounded-lg bg-[#202124] px-4 text-xs font-semibold text-white hover:bg-[#33353A] disabled:opacity-50"
+              >
+                {isSavingThresholds ? 'Saving...' : 'Save Thresholds'}
               </button>
             </div>
           </form>

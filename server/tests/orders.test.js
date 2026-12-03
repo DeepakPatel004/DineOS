@@ -317,4 +317,56 @@ describe.skipIf(!hasTestDb)('Phase 4 — POS Ordering, Incremental KOT & Idempot
     expect(replayDelete.status).toBe(409);
     expect(replayDelete.body.error.code).toBe('ORDER_CLOSED');
   });
+
+  it('populates activeOrder.items on tables endpoint and supports clearing all draft items', async () => {
+    const { rows: [freeTable] } = await pool.query(
+      `SELECT id FROM dining_table
+       WHERE outlet_id = $1
+         AND is_active = TRUE
+         AND id NOT IN (
+           SELECT table_id FROM orders
+           WHERE outlet_id = $1 AND table_id IS NOT NULL AND status IN ('DRAFT', 'ACTIVE', 'READY_FOR_BILLING')
+         )
+       ORDER BY table_number ASC
+       LIMIT 1`,
+      [chdOutletId]
+    );
+    const openRes = await request(app)
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({ outletId: chdOutletId, orderType: 'DINE_IN', tableId: freeTable.id, guestCount: 2 });
+    expect(openRes.status).toBe(201);
+    const orderId = openRes.body.data.id;
+
+    await request(app)
+      .post(`/api/orders/${orderId}/items`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({ menuItemId: margheritaId, quantity: 2 });
+    await request(app)
+      .post(`/api/orders/${orderId}/items`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({ menuItemId: coffeeId, quantity: 1 });
+
+    // Tables API now returns activeOrder.items so Request Bill works on Floor panel
+    const tablesRes = await request(app)
+      .get(`/api/outlets/${chdOutletId}/tables`)
+      .set('Authorization', `Bearer ${chdStaffToken}`);
+    expect(tablesRes.status).toBe(200);
+    const tbl = tablesRes.body.data.find((t) => t.id === freeTable.id);
+    expect(tbl.activeOrder.items).toHaveLength(2);
+
+    // Clear all draft items at once
+    const clearedRes = await request(app)
+      .delete(`/api/orders/${orderId}/items`)
+      .set('Authorization', `Bearer ${chdStaffToken}`);
+    expect(clearedRes.status).toBe(200);
+    expect(clearedRes.body.data.lines).toHaveLength(0);
+
+    // Empty DRAFT table order can now be cancelled to release the table
+    const cancelRes = await request(app)
+      .delete(`/api/orders/${orderId}`)
+      .set('Authorization', `Bearer ${chdStaffToken}`);
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.data.status).toBe('CANCELLED');
+  });
 });

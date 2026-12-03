@@ -1,5 +1,5 @@
 import bcrypt from 'bcrypt';
-import { computeInitials } from '../../common/auth/authMiddleware.js';
+import { computeInitials, invalidateAuthCache } from '../../common/auth/authMiddleware.js';
 import { withTransaction } from '../../common/db/pool.js';
 import { badRequest, conflict, notFound } from '../../common/errors/AppError.js';
 
@@ -138,6 +138,9 @@ export function createUsersService({ usersRepo, dbPool, env }) {
           entityType: 'app_user',
           entityId: userId,
           metadata: {
+            fullName: input.fullName ?? existing.full_name,
+            email: existing.email,
+            isActive: input.isActive ?? existing.is_active,
             updatedFields: Object.keys(input),
             role: nextRole,
             assignedOutletIds: nextOutlets,
@@ -145,6 +148,7 @@ export function createUsersService({ usersRepo, dbPool, env }) {
         });
 
         const updated = await usersRepo.findByIdInBrand(client, userId, actor.brandId);
+        invalidateAuthCache(userId);
         return mapUser(updated);
       });
     },
@@ -168,8 +172,9 @@ export function createUsersService({ usersRepo, dbPool, env }) {
             action: 'USER_DEACTIVATED',
             entityType: 'app_user',
             entityId: userId,
-            metadata: { email: existing.email, softDeleted: true },
+            metadata: { fullName: existing.full_name, email: existing.email, softDeleted: true },
           });
+          invalidateAuthCache(userId);
           return { id: userId, deleted: false, deactivated: true };
         }
 
@@ -180,8 +185,9 @@ export function createUsersService({ usersRepo, dbPool, env }) {
           action: 'USER_DELETED',
           entityType: 'app_user',
           entityId: userId,
-          metadata: { email: existing.email },
+          metadata: { fullName: existing.full_name, email: existing.email },
         });
+        invalidateAuthCache(userId);
         return { id: userId, deleted: true, deactivated: false };
       });
     },

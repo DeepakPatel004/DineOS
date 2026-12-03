@@ -251,6 +251,7 @@ export function createAuthService({ authRepo, env }) {
       await authRepo.writeAuditLog({
         brandId: record.brand_id,
         actorUserId: user.id,
+        impersonatedBy: user.superAdminSession?.id || null,
         action: 'PIN_UPDATED',
         entityType: 'app_user',
         entityId: user.id,

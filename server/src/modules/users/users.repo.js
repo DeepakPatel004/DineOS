@@ -126,7 +126,11 @@ export function createUsersRepo(dbPool) {
         `SELECT EXISTS (SELECT 1 FROM orders WHERE created_by = $1)
              OR EXISTS (SELECT 1 FROM inventory_movement WHERE created_by = $1)
              OR EXISTS (SELECT 1 FROM payment WHERE recorded_by = $1)
-             OR EXISTS (SELECT 1 FROM audit_log WHERE actor_user_id = $1) AS used`,
+             OR EXISTS (SELECT 1 FROM kot WHERE started_by = $1 OR ready_by = $1)
+             OR EXISTS (SELECT 1 FROM kot_status_history WHERE changed_by = $1)
+             OR EXISTS (SELECT 1 FROM order_line_cancellation WHERE cancelled_by = $1)
+             OR EXISTS (SELECT 1 FROM bill WHERE created_by = $1)
+             OR EXISTS (SELECT 1 FROM audit_log WHERE actor_user_id = $1 OR impersonated_by = $1) AS used`,
         [userId]
       );
       return rows[0].used;
@@ -151,7 +155,7 @@ export function createUsersRepo(dbPool) {
 
       if (outletId) {
         params.push(outletId);
-        filters.push(`al.outlet_id = $${params.length}`);
+        filters.push(`(al.outlet_id = $${params.length} OR al.outlet_id IS NULL)`);
       }
       if (action) {
         params.push(action);

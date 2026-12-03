@@ -36,6 +36,7 @@ export const floorService = {
             timeAgo: 'Billing',
             category: 'billing',
             tableId: t.id,
+            floorId: t.floorId,
           });
         }
       }

@@ -51,6 +51,7 @@ export function createTablesRepo(dbPool) {
            COALESCE(ol_agg.subtotal, 0)::numeric(12,2) AS order_subtotal,
            COALESCE(ol_agg.tax_amount, 0)::numeric(12,2) AS order_tax_amount,
            COALESCE(ol_agg.item_count, 0)::int AS order_item_count,
+           COALESCE(ol_agg.items_json, '[]'::json) AS active_items_json,
            COALESCE(kot_agg.total_kots, 0)::int AS total_kots,
            COALESCE(kot_agg.pending_count, 0)::int AS pending_kots,
            COALESCE(kot_agg.preparing_count, 0)::int AS preparing_kots,
@@ -65,7 +66,21 @@ export function createTablesRepo(dbPool) {
            SELECT
              SUM((ol.quantity - ol.cancelled_quantity) * ol.unit_price_snapshot) AS subtotal,
              SUM(ROUND(((ol.quantity - ol.cancelled_quantity) * ol.unit_price_snapshot * ol.tax_rate_snapshot) / 100.0, 2)) AS tax_amount,
-             SUM(ol.quantity - ol.cancelled_quantity) AS item_count
+             SUM(ol.quantity - ol.cancelled_quantity) AS item_count,
+             JSON_AGG(
+               JSON_BUILD_OBJECT(
+                 'id', ol.id,
+                 'menuItemId', ol.menu_item_id,
+                 'name', ol.item_name_snapshot,
+                 'quantity', (ol.quantity - ol.cancelled_quantity),
+                 'unitPrice', ol.unit_price_snapshot,
+                 'taxRate', ol.tax_rate_snapshot,
+                 'submittedQuantity', ol.submitted_quantity,
+                 'status', CASE WHEN ol.submitted_quantity = 0 THEN 'DRAFT' ELSE 'SUBMITTED' END,
+                 'notes', ol.notes
+               )
+               ORDER BY ol.created_at ASC, ol.id ASC
+             ) FILTER (WHERE (ol.quantity - ol.cancelled_quantity) > 0) AS items_json
            FROM order_line ol
            WHERE ol.order_id = o.id
          ) ol_agg ON o.id IS NOT NULL

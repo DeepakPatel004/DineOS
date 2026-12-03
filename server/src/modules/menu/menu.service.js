@@ -74,11 +74,15 @@ function mapBrandMenuItem(row) {
   };
 }
 
+function isBrandManager(actor) {
+  return actor?.role === 'BRAND_ADMIN' || actor?.role === 'SUPER_ADMIN';
+}
+
 export function createMenuService({ menuRepo, dbPool, imageStorage }) {
   return {
     async listCategories({ actor, includeInactive }) {
       const rows = await menuRepo.listCategories(actor.brandId, {
-        includeInactive: actor.role === 'BRAND_ADMIN' && includeInactive,
+        includeInactive: isBrandManager(actor) && includeInactive,
       });
       return rows.map(mapCategory);
     },
@@ -137,7 +141,12 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
           action: 'CATEGORY_UPDATED',
           entityType: 'menu_category',
           entityId: updated.id,
-          metadata: { updatedFields: Object.keys(input), isActive: updated.is_active },
+          metadata: {
+            name: updated.name,
+            discountPercent: Number(updated.discount_percent ?? 0),
+            updatedFields: Object.keys(input),
+            isActive: updated.is_active,
+          },
         });
 
         return mapCategory(updated);
@@ -156,12 +165,12 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
           categoryId,
           search,
           onlyOrderable,
-          includeInactive: actor.role === 'BRAND_ADMIN' && includeInactive,
+          includeInactive: isBrandManager(actor) && includeInactive,
         });
         return rows.map(mapOutletMenuItem);
       }
 
-      if (actor.role === 'BRAND_ADMIN') {
+      if (isBrandManager(actor)) {
         const rows = await menuRepo.listBrandMenuItems({
           brandId: actor.brandId,
           categoryId,
@@ -219,7 +228,7 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
         return mapOutletMenuItem(row);
       }
 
-      if (actor.role === 'BRAND_ADMIN') {
+      if (isBrandManager(actor)) {
         const row = await menuRepo.findBrandMenuItemById(dbPool, itemId, actor.brandId);
         if (!row) {
           throw notFound('Menu item not found.');
@@ -350,16 +359,23 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
           throw err;
         }
 
+        const updated = await menuRepo.findBrandMenuItemById(client, itemId, actor.brandId);
+
         await menuRepo.writeAuditLog(client, {
           brandId: actor.brandId,
           actorUserId: actor.id,
           action: 'MENU_ITEM_UPDATED',
           entityType: 'menu_item',
           entityId: itemId,
-          metadata: { updatedFields: Object.keys(input) },
+          metadata: {
+            name: updated?.name || input.name,
+            basePrice: updated ? Number(updated.base_price) : input.basePrice,
+            discountPercent: updated ? Number(updated.discount_percent ?? 0) : input.discountPercent,
+            isActive: updated?.is_active,
+            updatedFields: Object.keys(input),
+          },
         });
 
-        const updated = await menuRepo.findBrandMenuItemById(client, itemId, actor.brandId);
         return mapBrandMenuItem(updated);
       });
     },
@@ -389,7 +405,7 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
           action: 'OUTLET_AVAILABILITY_UPDATED',
           entityType: 'menu_item',
           entityId: itemId,
-          metadata: { isAvailable },
+          metadata: { itemName: existing.name, isAvailable },
         });
 
         const updated = await menuRepo.findBrandMenuItemById(client, itemId, actor.brandId);

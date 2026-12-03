@@ -83,6 +83,30 @@ export function createOrdersRepo(dbPool) {
       return rows[0] || null;
     },
 
+    async findOrderableMenuItemsByIds(client, outletId, menuItemIds) {
+      if (menuItemIds.length === 0) return [];
+      const { rows } = await client.query(
+        `SELECT menu_item_id, name, is_orderable
+         FROM v_outlet_menu
+         WHERE outlet_id = $1 AND menu_item_id = ANY($2::uuid[])`,
+        [outletId, menuItemIds]
+      );
+      return rows;
+    },
+
+    async clearDraftOrderLines(client, orderId) {
+      await client.query(
+        'DELETE FROM order_line WHERE order_id = $1 AND submitted_quantity = 0',
+        [orderId]
+      );
+      await client.query(
+        `UPDATE order_line
+         SET quantity = submitted_quantity
+         WHERE order_id = $1 AND quantity > submitted_quantity AND submitted_quantity > 0`,
+        [orderId]
+      );
+    },
+
     async findOrderableMenuItem(client, outletId, menuItemId) {
       const { rows } = await client.query(
         `SELECT
@@ -205,7 +229,7 @@ export function createOrdersRepo(dbPool) {
            i.id AS ingredient_id,
            i.name AS ingredient_name,
            i.base_unit,
-           i.low_stock_threshold,
+           COALESCE(oib.low_stock_threshold, i.low_stock_threshold)::numeric(14,3) AS low_stock_threshold,
            COALESCE(oib.balance, 0)::numeric(14,3) AS balance,
            COALESCE((
              SELECT SUM((kl.quantity - kl.cancelled_quantity) * krs.quantity_per_unit)
@@ -438,6 +462,7 @@ export function createOrdersRepo(dbPool) {
            u.full_name AS server_name,
            COALESCE(b.is_frozen, FALSE) AS bill_frozen,
            b.bill_number,
+           b.payable_amount AS bill_payable_amount,
            COALESCE(ol_agg.subtotal, 0)::numeric(12,2) AS subtotal,
            COALESCE(ol_agg.tax_amount, 0)::numeric(12,2) AS tax_amount,
            COALESCE(ol_agg.item_count, 0)::int AS item_count
@@ -498,7 +523,15 @@ export function createOrdersRepo(dbPool) {
                    FROM kot_line kl
                    JOIN kot k ON k.id = kl.kot_id
                    WHERE kl.order_line_id = ol.id AND (kl.quantity - kl.cancelled_quantity) > 0
-                 ), 'NONE')
+                 ), 'NONE'),
+                 'unready_cancellable_qty', COALESCE((
+                   SELECT SUM(kl.quantity - kl.cancelled_quantity)::int
+                   FROM kot_line kl
+                   JOIN kot k ON k.id = kl.kot_id
+                   WHERE kl.order_line_id = ol.id
+                     AND k.status IN ('NEW', 'PREPARING')
+                     AND (kl.quantity - kl.cancelled_quantity) > 0
+                 ), 0)
                ) AS line_obj
                FROM order_line ol
                WHERE ol.order_id = o.id

@@ -111,15 +111,26 @@ export const SuperAdminHub: React.FC<SuperAdminHubProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {currentUser.role === 'SUPER_ADMIN' && (
+              {currentUser.superAdminSession && (
+                <button
+                  type="button"
+                  disabled={Boolean(switchingUserId)}
+                  onClick={() => handleDirectLogin(currentUser.superAdminSession!.id)}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#202124] bg-[#202124] px-3.5 text-xs font-semibold text-white hover:bg-[#33353A] disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#E85D35]" />
+                  Return to Super Admin
+                </button>
+              )}
+              {currentUser.role === 'SUPER_ADMIN' || currentUser.superAdminSession ? (
                 <button
                   type="button"
                   onClick={onContinueAsAdmin}
                   className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 text-xs font-semibold text-[#202124] hover:bg-[#F5F6F8]"
                 >
-                  Open Admin Console
+                  {currentUser.role === 'SUPER_ADMIN' ? 'Open Admin Console' : 'Back to Workspace'}
                 </button>
-              )}
+              ) : null}
               <button
                 type="button"
                 onClick={onLogout}

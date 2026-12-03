@@ -93,64 +93,6 @@ export function createAuthRepo(dbPool) {
       return rows[0] || null;
     },
 
-    async findUserById(userId) {
-      const { rows } = await dbPool.query(
-        `SELECT
-           u.id,
-           u.brand_id,
-           u.email,
-           u.full_name,
-           u.role,
-           u.is_active,
-           (u.pin_hash IS NOT NULL) AS has_pin,
-           u.pin_changed_by_user,
-           COALESCE(
-             ARRAY_AGG(uo.outlet_id) FILTER (WHERE uo.outlet_id IS NOT NULL),
-             ARRAY[]::uuid[]
-           ) AS assigned_outlet_ids
-         FROM app_user u
-         LEFT JOIN user_outlet uo ON uo.user_id = u.id
-         WHERE u.id = $1
-         GROUP BY u.id`,
-        [userId]
-      );
-      return rows[0] || null;
-    },
-
-    async listActiveBrandUsersForImpersonation(brandId) {
-      const { rows } = await dbPool.query(
-        `SELECT
-           u.id,
-           u.brand_id,
-           u.email,
-           u.full_name,
-           u.role,
-           u.is_active,
-           (u.pin_hash IS NOT NULL) AS has_pin,
-           u.pin_changed_by_user,
-           COALESCE(
-             ARRAY_AGG(uo.outlet_id) FILTER (WHERE uo.outlet_id IS NOT NULL),
-             ARRAY[]::uuid[]
-           ) AS assigned_outlet_ids
-         FROM app_user u
-         LEFT JOIN user_outlet uo ON uo.user_id = u.id
-         WHERE u.brand_id = $1
-           AND u.is_active = TRUE
-           AND u.role <> 'SUPER_ADMIN'
-         GROUP BY u.id
-         ORDER BY
-           CASE u.role
-             WHEN 'BRAND_ADMIN' THEN 1
-             WHEN 'OUTLET_STAFF' THEN 2
-             WHEN 'KITCHEN_STAFF' THEN 3
-             ELSE 4
-           END,
-           u.full_name ASC`,
-        [brandId]
-      );
-      return rows;
-    },
-
     async updateUserPin(userId, pinHash) {
       await dbPool.query(
         `UPDATE app_user

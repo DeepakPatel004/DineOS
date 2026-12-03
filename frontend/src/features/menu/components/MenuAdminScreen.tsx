@@ -59,6 +59,8 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
+  const [isSavingDish, setIsSavingDish] = useState(false);
+  const [busyToggleKeys, setBusyToggleKeys] = useState<Record<string, boolean>>({});
 
   // Per-category discount draft editor (open when Admin turns Discount On or clicks Edit)
   const [catDiscountDrafts, setCatDiscountDrafts] = useState<
@@ -90,7 +92,19 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   const itemsQuery = useQuery({
     queryKey: ['menu-items-brand'],
     queryFn: () => liveApi.listBrandMenuItems(true),
-    staleTime: 30_000,
+    staleTime: 20_000,
+  });
+
+  const ingredientsQuery = useQuery({
+    queryKey: ['inventory-ingredients'],
+    queryFn: () => liveApi.listIngredients(),
+    staleTime: 15_000,
+  });
+
+  const recipesQuery = useQuery({
+    queryKey: ['inventory-recipes'],
+    queryFn: () => liveApi.listAllRecipes(),
+    staleTime: 20_000,
   });
 
   const effectivePreviewOutletId = outlets.some((o) => o.id === previewOutletId)
@@ -106,6 +120,26 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   );
 
   const allMenuItems = useMemo(() => itemsQuery.data ?? [], [itemsQuery.data]);
+  const ingredientsById = useMemo(
+    () => new Map((ingredientsQuery.data ?? []).map((ing) => [ing.id, ing])),
+    [ingredientsQuery.data],
+  );
+  const recipesByItem = useMemo(() => recipesQuery.data ?? {}, [recipesQuery.data]);
+
+  const getShortageIngredientsForOutlet = (dishId: string, targetOutletId: string): string[] => {
+    const components = recipesByItem[dishId] ?? [];
+    if (components.length === 0 || !targetOutletId) return [];
+    const missing: string[] = [];
+    for (const comp of components) {
+      const ing = ingredientsById.get(comp.ingredientId);
+      if (!ing) continue;
+      const bal = ing.outletBalances[targetOutletId] ?? 0;
+      if (bal < comp.quantityPerUnit) {
+        missing.push(ing.name);
+      }
+    }
+    return missing;
+  };
 
   const disabledCount = useMemo(
     () => allMenuItems.filter((item) => !item.isActive).length,
@@ -146,9 +180,12 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   };
 
   const handleToggleCategory = async (cat: MenuCategory) => {
+    const busyKey = `cat:${cat.id}`;
+    if (busyToggleKeys[busyKey]) return;
+    setBusyToggleKeys((prev) => ({...prev, [busyKey]: true}));
     try {
       await liveApi.updateCategory(cat.id, {isActive: !cat.isActive});
-      await categoriesQuery.refetch();
+      await Promise.all([categoriesQuery.refetch(), itemsQuery.refetch()]);
       onMutated();
       onNotify({
         title: `${cat.name} ${!cat.isActive ? 'enabled' : 'disabled'}`,
@@ -163,6 +200,8 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
         description: err instanceof Error ? err.message : 'Try again.',
         tone: 'error',
       });
+    } finally {
+      setBusyToggleKeys((prev) => ({...prev, [busyKey]: false}));
     }
   };
 
@@ -263,13 +302,33 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   };
 
   const handleToggleItemGlobal = async (item: MenuItem) => {
+    const busyKey = `item:${item.id}`;
+    if (busyToggleKeys[busyKey]) return;
+    setBusyToggleKeys((prev) => ({...prev, [busyKey]: true}));
+    const nextActive = !item.isActive;
     try {
-      await liveApi.updateMenuItem(item.id, {isActive: !item.isActive});
+      await liveApi.updateMenuItem(item.id, {isActive: nextActive});
       await itemsQuery.refetch();
       onMutated();
+      const cat = categories.find((c) => c.id === item.categoryId);
+      const anyOutletOn = outlets.some((o) => Boolean(item.outletAvailability[o.id]));
+      let nextHint: string | undefined;
+      let tone: 'success' | 'info' | 'warning' = nextActive ? 'success' : 'warning';
+      if (nextActive) {
+        if (cat && !cat.isActive) {
+          nextHint = `Note: Category "${cat.name}" is still disabled — enable that category for this dish to appear on POS.`;
+          tone = 'info';
+        } else if (!anyOutletOn) {
+          nextHint = 'Toggle at least one restaurant On below so POS staff can add this dish.';
+          tone = 'info';
+        }
+      } else {
+        nextHint = 'Hidden from POS across all outlets. Open KOTs remain unaffected.';
+      }
       onNotify({
-        title: `${item.name} ${!item.isActive ? 'enabled' : 'disabled'}`,
-        tone: !item.isActive ? 'success' : 'warning',
+        title: `${item.name} ${nextActive ? 'activated' : 'disabled'}`,
+        description: nextHint,
+        tone,
       });
     } catch (err) {
       onNotify({
@@ -277,18 +336,29 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
         description: err instanceof Error ? err.message : 'Could not update item.',
         tone: 'error',
       });
+    } finally {
+      setBusyToggleKeys((prev) => ({...prev, [busyKey]: false}));
     }
   };
 
   const handleToggleOutletAvailability = async (item: MenuItem, targetOutletId: string, outletName: string) => {
+    const busyKey = `avail:${item.id}:${targetOutletId}`;
+    if (busyToggleKeys[busyKey]) return;
+    setBusyToggleKeys((prev) => ({...prev, [busyKey]: true}));
     const next = !item.outletAvailability[targetOutletId];
     try {
       await liveApi.setItemAvailability(targetOutletId, item.id, next);
       await itemsQuery.refetch();
       onMutated();
+      const cat = categories.find((c) => c.id === item.categoryId);
+      const blockedNote =
+        next && (!item.isActive || (cat && !cat.isActive))
+          ? `Saved for ${outletName}, but ${!item.isActive ? 'dish is globally disabled' : `category "${cat?.name}" is disabled`}.`
+          : undefined;
       onNotify({
         title: `${item.name} ${next ? 'available' : 'unavailable'} in ${outletName}`,
-        tone: 'info',
+        description: blockedNote,
+        tone: blockedNote ? 'warning' : 'info',
       });
     } catch (err) {
       onNotify({
@@ -296,6 +366,8 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
         description: err instanceof Error ? err.message : 'Could not update outlet availability.',
         tone: 'error',
       });
+    } finally {
+      setBusyToggleKeys((prev) => ({...prev, [busyKey]: false}));
     }
   };
 
@@ -348,7 +420,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     setEditingItem(null);
     setDishName('');
     setDishDesc('');
-    setDishCat(selectedCategoryId === 'ALL' ? (categories[0]?.id ?? 'cat-pizza') : selectedCategoryId);
+    setDishCat(selectedCategoryId === 'ALL' ? (categories[0]?.id ?? '') : selectedCategoryId);
     setDishPrice('320');
     setDishGst('5');
     setDishDiscountEnabled(false);
@@ -448,6 +520,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
 
   const handleSaveDish = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingDish || isUploadingImage) return;
     const priceNum = Number(dishPrice);
     const gstNum = Number(dishGst);
     if (Number.isNaN(priceNum) || priceNum < 0) return;
@@ -480,6 +553,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
           : dishDiscountScope;
     }
 
+    setIsSavingDish(true);
     try {
       if (editingItem) {
         await liveApi.updateMenuItem(editingItem.id, {
@@ -488,6 +562,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
           categoryId: dishCat,
           basePrice: priceNum,
           taxRate: gstNum,
+          isVeg: dishVeg,
           discountPercent: finalDiscPercent,
           discountScope: finalDiscScope,
           imageUrl: dishImageUrl.trim() ? dishImageUrl.trim() : null,
@@ -532,6 +607,8 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
         description: err instanceof Error ? err.message : 'Check input values.',
         tone: 'error',
       });
+    } finally {
+      setIsSavingDish(false);
     }
   };
 
@@ -568,7 +645,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {disabledCount > 0 && (
+          {(disabledCount > 0 || showDisabled) && (
             <button
               type="button"
               onClick={() => setShowDisabled((prev) => !prev)}
@@ -675,12 +752,13 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
 
                     <button
                       type="button"
+                      disabled={Boolean(busyToggleKeys[`cat:${cat.id}`])}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleToggleCategory(cat);
                       }}
                       title={cat.isActive ? `Disable all ${cat.name}` : `Enable ${cat.name}`}
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-[0.95] ${
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-[0.95] disabled:opacity-50 ${
                         cat.isActive
                           ? 'border-[#B7E4CC] bg-[#F4FBF7] text-[#1E8E5A]'
                           : 'border-[#F5C3B3] bg-[#FFF4F0] text-[#E85D35]'
@@ -852,14 +930,29 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                           </div>
                         </div>
 
-                        {/* Set Action */}
-                        <button
-                          type="button"
-                          onClick={() => handleSetCategoryDiscount(cat)}
-                          className="flex min-h-[38px] w-full items-center justify-center rounded-lg bg-[#E85D35] text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98]"
-                        >
-                          Set Discount
-                        </button>
+                        {/* Set / Cancel Actions */}
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCatDiscountDrafts((prev) => {
+                                const next = {...prev};
+                                delete next[cat.id];
+                                return next;
+                              })
+                            }
+                            className="flex min-h-[38px] items-center justify-center rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#737780] hover:text-[#202124]"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSetCategoryDiscount(cat)}
+                            className="flex min-h-[38px] flex-1 items-center justify-center rounded-lg bg-[#E85D35] text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98]"
+                          >
+                            Set Discount
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -895,6 +988,14 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                   categories,
                   effectivePreviewOutletId,
                 );
+                const anyOutletAvailable = outlets.some((o) => Boolean(item.outletAvailability[o.id]));
+                const previewOutletAvailable = Boolean(
+                  effectivePreviewOutletId && item.outletAvailability[effectivePreviewOutletId],
+                );
+                const previewShortages =
+                  effectivePreviewOutletId && item.isActive && !catDisabled && previewOutletAvailable
+                    ? getShortageIngredientsForOutlet(item.id, effectivePreviewOutletId)
+                    : [];
 
                 return (
                   <tr key={item.id} className="bg-white hover:bg-[#F5F6F8]/60">
@@ -928,16 +1029,45 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#737780]">
                             <span>{cat?.name}</span>
                             {item.discountPercent > 0 && (
-                              <span className="rounded bg-[#FFF4F0] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#E85D35]">
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                  pricing.discountSource === 'ITEM'
+                                    ? 'bg-[#FFF4F0] text-[#E85D35]'
+                                    : 'bg-[#F5F6F8] text-[#737780]'
+                                }`}
+                              >
                                 Dish -{item.discountPercent}% ({formatScopeLabel(item.discountScope)})
                               </span>
                             )}
-                            {item.discountPercent === 0 && cat && cat.discountPercent > 0 && (
+                            {pricing.discountSource !== 'ITEM' && cat && cat.discountPercent > 0 && (
                               <span className="rounded bg-[#F5F6F8] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#202124]">
                                 Cat -{cat.discountPercent}% ({formatScopeLabel(cat.discountScope)})
                               </span>
                             )}
-                            {catDisabled && <span className="text-[#E85D35]">· Category off</span>}
+                            {catDisabled && (
+                              <span className="rounded bg-[#FFF4F0] px-1.5 py-0.5 text-[10px] font-semibold text-[#B84220]">
+                                Category off
+                              </span>
+                            )}
+                            {!catDisabled && !item.isActive && (
+                              <span className="rounded bg-[#F5F6F8] px-1.5 py-0.5 text-[10px] font-semibold text-[#737780]">
+                                Disabled globally
+                              </span>
+                            )}
+                            {!catDisabled && item.isActive && !anyOutletAvailable && (
+                              <span className="rounded bg-[#FFF9ED] px-1.5 py-0.5 text-[10px] font-semibold text-[#B96C08]">
+                                Off in all outlets
+                              </span>
+                            )}
+                            {previewShortages.length > 0 && (
+                              <span
+                                title={`Missing stock in ${previewOutletName}: ${previewShortages.join(', ')}`}
+                                className="rounded border border-[#F5C3B3] bg-[#FFF4F0] px-1.5 py-0.5 text-[10px] font-semibold text-[#B84220]"
+                              >
+                                Stock low in {previewOutletName}: {previewShortages[0]}
+                                {previewShortages.length > 1 ? ` +${previewShortages.length - 1}` : ''}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -967,8 +1097,9 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                     <td className="px-3 py-3 text-center">
                       <button
                         type="button"
+                        disabled={Boolean(busyToggleKeys[`item:${item.id}`])}
                         onClick={() => handleToggleItemGlobal(item)}
-                        className={`min-h-[40px] min-w-[66px] rounded-lg border px-3 text-xs font-semibold transition-all active:scale-[0.96] ${
+                        className={`min-h-[40px] min-w-[66px] rounded-lg border px-3 text-xs font-semibold transition-all active:scale-[0.96] disabled:opacity-50 ${
                           item.isActive
                             ? 'border-[#B7E4CC] bg-[#F4FBF7] text-[#156D44]'
                             : 'border-[#F5C3B3] bg-[#FFF4F0] text-[#B84220]'
@@ -980,14 +1111,24 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
 
                     {outlets.map((o) => {
                       const isAvailable = Boolean(item.outletAvailability[o.id]);
+                      const isDimmed = !item.isActive || catDisabled;
+                      const isBusy = Boolean(busyToggleKeys[`avail:${item.id}:${o.id}`]);
                       return (
                         <td key={o.id} className="px-3 py-3 text-center">
                           <button
                             type="button"
+                            disabled={isBusy}
+                            title={
+                              isDimmed
+                                ? `${o.name}: ${isAvailable ? 'On' : 'Off'} (hidden on POS while ${!item.isActive ? 'dish' : 'category'} is disabled)`
+                                : `${o.name}: ${isAvailable ? 'Live on POS' : 'Paused on POS'}`
+                            }
                             onClick={() => handleToggleOutletAvailability(item, o.id, o.name)}
-                            className={`min-h-[40px] min-w-[52px] rounded-lg border px-3 text-xs font-medium transition-all active:scale-[0.96] ${
+                            className={`min-h-[40px] min-w-[52px] rounded-lg border px-3 text-xs font-medium transition-all active:scale-[0.96] disabled:opacity-50 ${
                               isAvailable
-                                ? 'border-[#202124] bg-[#202124] text-white'
+                                ? isDimmed
+                                  ? 'border-[#9AA0A6] bg-[#9AA0A6] text-white opacity-70'
+                                  : 'border-[#202124] bg-[#202124] text-white'
                                 : 'border-[#E5E7EB] bg-white text-[#737780]'
                             }`}
                           >
@@ -1390,17 +1531,15 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                 />
               </div>
 
-              {!editingItem && (
-                <label className="flex items-center gap-2 text-xs font-medium text-[#202124]">
-                  <input
-                    type="checkbox"
-                    checked={dishVeg}
-                    onChange={(e) => setDishVeg(e.target.checked)}
-                    className="h-4 w-4 accent-[#1E8E5A]"
-                  />
-                  Vegetarian dish
-                </label>
-              )}
+              <label className="flex items-center gap-2 text-xs font-medium text-[#202124]">
+                <input
+                  type="checkbox"
+                  checked={dishVeg}
+                  onChange={(e) => setDishVeg(e.target.checked)}
+                  className="h-4 w-4 accent-[#1E8E5A]"
+                />
+                Vegetarian dish
+              </label>
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
@@ -1408,7 +1547,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                 {editingItem && (
                   <button
                     type="button"
-                    disabled={deletingItemId === editingItem.id}
+                    disabled={deletingItemId === editingItem.id || isSavingDish}
                     onClick={() => handleDeleteDish(editingItem)}
                     className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-[#F5C3B3] bg-[#FFF4F0] px-3.5 text-xs font-semibold text-[#B84220] hover:bg-[#FEE2E2] disabled:opacity-50"
                   >
@@ -1420,19 +1559,27 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={isSavingDish}
                   onClick={() => {
                     setEditingItem(null);
                     setIsAddModalOpen(false);
                   }}
-                  className="min-h-[42px] rounded-lg border border-[#D1D5DB] px-4 text-xs font-medium text-[#202124]"
+                  className="min-h-[42px] rounded-lg border border-[#D1D5DB] px-4 text-xs font-medium text-[#202124] disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[42px] rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28]"
+                  disabled={isSavingDish || isUploadingImage}
+                  className="min-h-[42px] rounded-lg bg-[#E85D35] px-4 text-xs font-semibold text-white hover:bg-[#D44E28] disabled:opacity-50"
                 >
-                  {editingItem ? 'Save Changes' : 'Create Dish'}
+                  {isUploadingImage
+                    ? 'Uploading Photo...'
+                    : isSavingDish
+                      ? 'Saving...'
+                      : editingItem
+                        ? 'Save Changes'
+                        : 'Create Dish'}
                 </button>
               </div>
             </div>

@@ -315,5 +315,31 @@ describe.skipIf(!hasTestDb)('Phase 6 — Inventory Ledger, Low-Stock & Recipes A
     expect(allUpdate.body.data.lowStockThreshold).toBe(250);
     expect(allUpdate.body.data.outletThresholds[chdOutletId]).toBe(250);
     expect(allUpdate.body.data.outletThresholds[mohOutletId]).toBe(250);
+
+    // Setting different per-outlet overrides & global default with preserveOutletOverrides keeps distinct values
+    const batchThresholds = await request(app)
+      .patch(`/api/inventory/ingredients/${flourId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        lowStockThreshold: 300,
+        preserveOutletOverrides: true,
+        outletThresholds: [
+          { outletId: chdOutletId, lowStockThreshold: 900 },
+          { outletId: mohOutletId, lowStockThreshold: 450 },
+        ],
+      });
+    expect(batchThresholds.status).toBe(200);
+    expect(batchThresholds.body.data.lowStockThreshold).toBe(300);
+    expect(batchThresholds.body.data.outletThresholds[chdOutletId]).toBe(900);
+    expect(batchThresholds.body.data.outletThresholds[mohOutletId]).toBe(450);
+
+    // Clearing only Mohali override reverts Mohali to 300 while Chandigarh remains 900
+    const clearMoh = await request(app)
+      .patch(`/api/inventory/ingredients/${flourId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ outletId: mohOutletId, lowStockThreshold: null });
+    expect(clearMoh.status).toBe(200);
+    expect(clearMoh.body.data.outletThresholds[mohOutletId]).toBe(300);
+    expect(clearMoh.body.data.outletThresholds[chdOutletId]).toBe(900);
   });
 });

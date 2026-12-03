@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {AlertCircle, Eye, EyeOff, KeyRound, Lock, Mail, X} from 'lucide-react';
 import type {StaffUser} from '@/src/features/operations/types/operations.types';
 
@@ -21,6 +21,17 @@ export const ChangeLockPinModal: React.FC<ChangeLockPinModalProps> = ({
   const [showPins, setShowPins] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setCurrentPin('');
+      setNewPin('');
+      setConfirmPin('');
+      setShowPins(false);
+      setError(null);
+      setIsSaving(false);
+    }
+  }, [isOpen, staff.id]);
 
   if (!isOpen) return null;
 
@@ -135,25 +146,27 @@ export const ChangeLockPinModal: React.FC<ChangeLockPinModalProps> = ({
             </button>
           </div>
 
-          <div>
-            <label htmlFor="pin-current" className="block text-xs font-medium text-[#202124]">
-              Current Lock PIN
-            </label>
-            <input
-              id="pin-current"
-              type={showPins ? 'text' : 'password'}
-              inputMode="numeric"
-              maxLength={4}
-              required={Boolean(staff.hasPin)}
-              value={currentPin}
-              onChange={(e) => {
-                setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, 4));
-                setError(null);
-              }}
-              placeholder="••••"
-              className="mt-1 h-11 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 font-mono text-base tracking-[0.25em] text-[#202124] focus:border-[#E85D35] focus:outline-none"
-            />
-          </div>
+          {staff.hasPin && (
+            <div>
+              <label htmlFor="pin-current" className="block text-xs font-medium text-[#202124]">
+                Current Lock PIN
+              </label>
+              <input
+                id="pin-current"
+                type={showPins ? 'text' : 'password'}
+                inputMode="numeric"
+                maxLength={4}
+                required
+                value={currentPin}
+                onChange={(e) => {
+                  setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                  setError(null);
+                }}
+                placeholder="••••"
+                className="mt-1 h-11 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 font-mono text-base tracking-[0.25em] text-[#202124] focus:border-[#E85D35] focus:outline-none"
+              />
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
@@ -218,8 +231,7 @@ export const ChangeLockPinModal: React.FC<ChangeLockPinModalProps> = ({
             disabled={isSaving}
             className="min-h-[44px] rounded-xl bg-[#E85D35] px-5 text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98] disabled:opacity-60"
           >
-            {isSaving ? 'Saving...' : 'Save Lock PIN'}
-            Update PIN
+            {isSaving ? 'Saving...' : staff.hasPin ? 'Update Lock PIN' : 'Set Lock PIN'}
           </button>
         </div>
       </form>
