@@ -61,6 +61,13 @@ export const SelectedTablePanel: React.FC<SelectedTablePanelProps> = ({
   const order = table.activeOrder;
   const isAvailable = table.derivedStatus === 'AVAILABLE';
   const isBillPending = table.derivedStatus === 'BILL_PENDING';
+  const hasUnsubmittedDrafts = Boolean(
+    order?.items.some(
+      (i) =>
+        i.kotStage === 'NONE' ||
+        (i.submittedQuantity !== undefined && i.submittedQuantity < i.quantity),
+    ),
+  );
 
   const handleStartOrderSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -365,14 +372,20 @@ export const SelectedTablePanel: React.FC<SelectedTablePanelProps> = ({
             {!isBillPending ? (
               <button
                 type="button"
-                disabled={isRequestingBill || order.items.length === 0}
+                disabled={isRequestingBill || order.items.length === 0 || hasUnsubmittedDrafts}
                 onClick={() => onRequestBill({tableId: table.id, orderId: order.id})}
+                title={hasUnsubmittedDrafts ? 'Send draft items to kitchen before requesting bill' : undefined}
                 className="mt-2 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-[#ECC57B] bg-[#FFF9ED] px-4 text-xs font-semibold text-[#925708] transition-all hover:bg-[#FCECC8] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {isRequestingBill ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     Updating...
+                  </>
+                ) : hasUnsubmittedDrafts ? (
+                  <>
+                    <ReceiptText className="h-4 w-4" />
+                    Send Draft Items First
                   </>
                 ) : (
                   <>

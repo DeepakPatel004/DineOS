@@ -134,6 +134,8 @@ export function mapApiTable(raw: any): FloorTable {
             itemId: it.menuItemId ?? it.itemId,
             nameSnapshot: it.itemNameSnapshot ?? it.name ?? it.nameSnapshot,
             quantity: qty,
+            submittedQuantity:
+              it.submittedQuantity !== undefined ? Number(it.submittedQuantity) : undefined,
             unitPriceSnapshot: unitPrice,
             taxRateSnapshot: taxRate,
             lineTotal: Number(it.lineTotal ?? computedLineTotal),

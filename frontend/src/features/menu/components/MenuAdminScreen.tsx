@@ -186,6 +186,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     try {
       await liveApi.updateCategory(cat.id, {isActive: !cat.isActive});
       await Promise.all([categoriesQuery.refetch(), itemsQuery.refetch()]);
+      syncMenuQueries();
       onMutated();
       onNotify({
         title: `${cat.name} ${!cat.isActive ? 'enabled' : 'disabled'}`,
@@ -218,6 +219,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
       await liveApi.updateCategory(cat.id, {name: trimmed});
       setEditingCategoryId(null);
       await Promise.all([categoriesQuery.refetch(), itemsQuery.refetch()]);
+      syncMenuQueries();
       onMutated();
       onNotify({
         title: `Category renamed to "${trimmed}"`,
@@ -251,6 +253,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
       await liveApi.deleteCategory(cat.id);
       if (selectedCategoryId === cat.id) setSelectedCategoryId('ALL');
       await Promise.all([categoriesQuery.refetch(), itemsQuery.refetch()]);
+      syncMenuQueries();
       onMutated();
       onNotify({
         title: `Category "${cat.name}" deleted`,
@@ -280,6 +283,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
           discountScope: 'ALL',
         });
         await Promise.all([categoriesQuery.refetch(), itemsQuery.refetch()]);
+        syncMenuQueries();
         onMutated();
         onNotify({
           title: `${cat.name} discount turned off`,
@@ -348,6 +352,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
       });
 
       await Promise.all([categoriesQuery.refetch(), itemsQuery.refetch()]);
+      syncMenuQueries();
       onMutated();
       onNotify({
         title: `${cat.name}: ${clamped}% off (${formatScopeLabel(normalizedScope)})`,
@@ -371,6 +376,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     try {
       await liveApi.updateMenuItem(item.id, {isActive: nextActive});
       await itemsQuery.refetch();
+      syncMenuQueries();
       onMutated();
       const cat = categories.find((c) => c.id === item.categoryId);
       const anyOutletOn = outlets.some((o) => Boolean(item.outletAvailability[o.id]));
@@ -411,6 +417,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     try {
       await liveApi.setItemAvailability(targetOutletId, item.id, next);
       await itemsQuery.refetch();
+      syncMenuQueries();
       onMutated();
       const cat = categories.find((c) => c.id === item.categoryId);
       const blockedNote =
@@ -442,6 +449,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
         displayOrder: categories.length + 1,
       });
       await categoriesQuery.refetch();
+      syncMenuQueries();
       setNewCategoryName('');
       setSelectedCategoryId(created.id);
       onMutated();
@@ -500,6 +508,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     try {
       const res = await liveApi.deleteMenuItem(item.id, true);
       await itemsQuery.refetch();
+      syncMenuQueries();
       if (editingItem?.id === item.id) {
         setEditingItem(null);
       }
@@ -630,6 +639,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
           imageUrl: dishImageUrl.trim() ? dishImageUrl.trim() : null,
         });
         await itemsQuery.refetch();
+        syncMenuQueries();
         setEditingItem(null);
         onMutated();
         const effectivePreview = Math.round(priceNum * (1 - finalDiscPercent / 100) * 100) / 100;
@@ -655,6 +665,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
           availableOutletIds: outlets.map((o) => o.id),
         });
         await itemsQuery.refetch();
+        syncMenuQueries();
         setIsAddModalOpen(false);
         onMutated();
         onNotify({
@@ -672,6 +683,15 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     } finally {
       setIsSavingDish(false);
     }
+  };
+
+  const syncMenuQueries = () => {
+    void queryClient.invalidateQueries({queryKey: ['menu-items-brand']});
+    void queryClient.invalidateQueries({queryKey: ['menu-categories']});
+    void queryClient.invalidateQueries({queryKey: ['outlet-menu']});
+    void queryClient.invalidateQueries({queryKey: ['kitchen-pantry']});
+    void queryClient.invalidateQueries({queryKey: ['inventory-recipes']});
+    void queryClient.invalidateQueries({queryKey: ['inventory-ingredients']});
   };
 
   const modalPreviewPrice = useMemo(() => {

@@ -1,5 +1,6 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
+import {motion} from 'motion/react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -662,31 +663,56 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
           {/* KPI Strip */}
           <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
-                Revenue
+            <motion.div
+              initial={{opacity: 0, y: 6}}
+              animate={{opacity: 1, y: 0}}
+              transition={{duration: 0.18}}
+              className="rounded-xl border border-[#E5E7EB] bg-white p-4"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
+                  Revenue
+                </span>
+                <TrendingUp className="h-4 w-4 text-[#1E8E5A]" />
               </div>
               <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-[#202124] tabular-nums">
                 {formatINR(metrics.collectedRevenue)}
               </div>
               <div className="mt-1 text-xs text-[#737780]">
-                {metrics.closedOrderCount} settled
+                {metrics.closedOrderCount} settled · {metrics.openOrdersCount} open
+                {metrics.pendingKotsCount > 0 ? ` · ${metrics.pendingKotsCount} in kitchen` : ''}
               </div>
-            </div>
+            </motion.div>
 
-            <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
-                Avg. Order
+            <motion.div
+              initial={{opacity: 0, y: 6}}
+              animate={{opacity: 1, y: 0}}
+              transition={{duration: 0.22}}
+              className="rounded-xl border border-[#E5E7EB] bg-white p-4"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
+                  Avg. Order
+                </span>
+                <Receipt className="h-4 w-4 text-[#E85D35]" />
               </div>
               <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-[#202124] tabular-nums">
                 {formatINR(metrics.averageOrderValue)}
               </div>
-              <div className="mt-1 text-xs text-[#737780]">Per bill</div>
-            </div>
+              <div className="mt-1 text-xs text-[#737780]">Per settled bill</div>
+            </motion.div>
 
-            <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
-                Capacity
+            <motion.div
+              initial={{opacity: 0, y: 6}}
+              animate={{opacity: 1, y: 0}}
+              transition={{duration: 0.26}}
+              className="rounded-xl border border-[#E5E7EB] bg-white p-4"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
+                  Capacity
+                </span>
+                <LayoutGrid className="h-4 w-4 text-[#737780]" />
               </div>
               {(() => {
                 const scopedRows = (metrics.outletBreakdown ?? []).filter(
@@ -708,9 +734,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   </>
                 );
               })()}
-            </div>
+            </motion.div>
 
-            <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
+            <motion.div
+              initial={{opacity: 0, y: 6}}
+              animate={{opacity: 1, y: 0}}
+              transition={{duration: 0.3}}
+              className="rounded-xl border border-[#E5E7EB] bg-white p-4"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#737780]">
                   Low Stock
@@ -730,7 +761,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 Inventory
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </button>
-            </div>
+            </motion.div>
           </div>
 
           {/* Middle Grid: Payment Breakdown + Outlet Comparison */}

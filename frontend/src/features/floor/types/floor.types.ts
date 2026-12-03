@@ -66,6 +66,7 @@ export interface OrderLineItem {
   itemId: string;
   nameSnapshot: string;
   quantity: number;
+  submittedQuantity?: number;
   unitPriceSnapshot: number;
   taxRateSnapshot: number;
   lineTotal: number;

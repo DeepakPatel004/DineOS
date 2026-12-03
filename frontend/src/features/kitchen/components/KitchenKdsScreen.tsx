@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {useQuery} from '@tanstack/react-query';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {AnimatePresence, motion} from 'motion/react';
 import {
   AlertCircle,
@@ -71,6 +71,16 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
   const [soundEnabled, setSoundEnabled] = useState(true);
   const seenKotIdsRef = useRef<Set<string> | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const queryClient = useQueryClient();
+
+  const syncKitchenOperationalQueries = () => {
+    void queryClient.invalidateQueries({queryKey: ['tables']});
+    void queryClient.invalidateQueries({queryKey: ['floors']});
+    void queryClient.invalidateQueries({queryKey: ['orders']});
+    void queryClient.invalidateQueries({queryKey: ['order-detail']});
+    void queryClient.invalidateQueries({queryKey: ['outlet-menu']});
+    void queryClient.invalidateQueries({queryKey: ['inventory-ingredients']});
+  };
 
   const playChime = useCallback(() => {
     try {
@@ -257,6 +267,7 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
     try {
       await liveApi.updateKitchenTicketStatus(kot.id, 'PREPARING');
       await Promise.all([ticketsQuery.refetch(), pantryQuery.refetch()]);
+      syncKitchenOperationalQueries();
       onMutated();
       onNotify({
         title: `${kot.kotNumber} moved to Preparing`,
@@ -290,6 +301,7 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
     try {
       await liveApi.updateKitchenTicketStatus(kot.id, 'READY');
       await Promise.all([ticketsQuery.refetch(), pantryQuery.refetch()]);
+      syncKitchenOperationalQueries();
       onMutated();
       onNotify({
         title: `${kot.kotNumber} marked Ready`,
@@ -573,9 +585,22 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[#F5F6F8]">
       {/* KDS Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E7EB] bg-white px-4 py-2">
-        <h1 className="font-[family-name:var(--font-display)] text-base font-bold tracking-[-0.02em] text-[#202124]">
-          Kitchen · {outletName}
-        </h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="font-[family-name:var(--font-display)] text-base font-bold tracking-[-0.02em] text-[#202124]">
+            Kitchen · {outletName}
+          </h1>
+          {(() => {
+            const delayedCount = [...newTickets, ...preparingTickets].filter(
+              (k) => Math.floor((nowMs - new Date(k.createdAt).getTime()) / 60000) >= 12,
+            ).length;
+            return delayedCount > 0 ? (
+              <span className="inline-flex items-center gap-1 rounded-md border border-[#F5C3B3] bg-[#FFF4F0] px-2 py-0.5 text-[11px] font-semibold text-[#B84220]">
+                <Clock className="h-3 w-3" />
+                {delayedCount} waiting 12m+
+              </span>
+            ) : null;
+          })()}
+        </div>
         <div className="flex items-center gap-2.5 text-xs text-[#737780]">
           <div className="inline-flex h-10 items-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] p-0.5">
             <button

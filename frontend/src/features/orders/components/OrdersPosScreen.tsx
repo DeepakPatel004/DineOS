@@ -1,10 +1,12 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {useQuery} from '@tanstack/react-query';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {AnimatePresence, motion} from 'motion/react';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   CreditCard,
+  Lock,
   Minus,
   Percent,
   Plus,
@@ -62,6 +64,8 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(initialOrderId);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
   const [menuSearch, setMenuSearch] = useState('');
+  const [vegOnly, setVegOnly] = useState(false);
+  const queryClient = useQueryClient();
   const [noteEditingLineId, setNoteEditingLineId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [cancelTargetLine, setCancelTargetLine] = useState<ManagedOrderLine | null>(null);
@@ -167,13 +171,14 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   const menuItems = useMemo(() => {
     const q = menuSearch.trim().toLowerCase();
     return allBundleItems.filter((item) => {
+      if (vegOnly && !item.isVeg) return false;
       if (selectedCategoryId !== 'ALL' && item.categoryId !== selectedCategoryId) return false;
       if (q && !item.name.toLowerCase().includes(q) && !item.description.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [allBundleItems, selectedCategoryId, menuSearch]);
+  }, [allBundleItems, vegOnly, selectedCategoryId, menuSearch]);
 
   const billCalc = useMemo(
     () => (activeOrder ? calculateOrderBill(activeOrder) : null),
@@ -204,6 +209,12 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
 
   const refreshOrderQueries = async () => {
     await Promise.all([ordersQuery.refetch(), orderDetailQuery.refetch(), menuBundleQuery.refetch()]);
+    void queryClient.invalidateQueries({queryKey: ['tables']});
+    void queryClient.invalidateQueries({queryKey: ['floors']});
+    void queryClient.invalidateQueries({queryKey: ['kitchen-tickets']});
+    void queryClient.invalidateQueries({queryKey: ['kitchen-pantry']});
+    void queryClient.invalidateQueries({queryKey: ['inventory-ingredients']});
+    void queryClient.invalidateQueries({queryKey: ['dashboard-metrics']});
     onMutated();
   };
 
@@ -325,9 +336,17 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
 
     setPendingLineIds((prev) => ({...prev, [lineId]: true}));
     try {
+      const liveItem = draftStockStatus.itemById.get(line.itemId);
+      const livePricing = liveItem ? resolveEffectiveItemPricing(liveItem, categories, outletId) : null;
+      const menuChangedSinceLine = Boolean(
+        liveItem &&
+          livePricing &&
+          (Math.abs(livePricing.effectivePrice - line.unitPriceSnapshot) > 0.001 ||
+            liveItem.name !== line.nameSnapshot),
+      );
       if (nextQty <= 0 && line.submittedQuantity === 0) {
         await liveApi.deleteOrderItem(activeOrder.id, lineId);
-      } else if (line.submittedQuantity > 0 && delta > 0) {
+      } else if ((line.submittedQuantity > 0 || menuChangedSinceLine) && delta > 0) {
         await liveApi.addOrderItem(activeOrder.id, {
           menuItemId: line.itemId,
           quantity: delta,
@@ -762,7 +781,16 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       {/* PANE 1: Active Orders (Horizontal strip on portrait tablet/mobile, ticket rail on landscape tablet/desktop) */}
       <section className="flex w-full shrink-0 flex-col border-b border-[#E5E7EB] bg-[#F5F6F8]/60 lg:h-full lg:w-[192px] lg:border-b-0 lg:border-r xl:w-[216px]">
         <div className="flex items-center justify-between gap-2 border-b border-[#E5E7EB] bg-white px-3 py-2">
-          <div className="flex items-baseline gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onReturnToFloor}
+              title="Back to Floor Map"
+              aria-label="Back to Floor Map"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] text-[#202124] transition-colors hover:bg-[#ECEEF2] lg:hidden"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
             <h1 className="font-[family-name:var(--font-display)] text-sm font-bold text-[#202124]">
               Orders
             </h1>
@@ -887,25 +915,40 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       {/* PANE 2: Fast Category & Menu Browser (Domino's-style touch tiles) */}
       <section className={`${compactTab === 'menu' ? 'flex' : 'hidden'} min-w-0 flex-1 flex-col bg-white md:flex`}>
         <div className="border-b border-[#E5E7EB] px-3 py-2.5">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]" />
-            <input
-              type="text"
-              value={menuSearch}
-              onChange={(e) => setMenuSearch(e.target.value)}
-              placeholder="Search dishes..."
-              className="h-11 w-full rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] pl-9 pr-9 text-sm text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:bg-white focus:outline-none"
-            />
-            {menuSearch && (
-              <button
-                type="button"
-                onClick={() => setMenuSearch('')}
-                aria-label="Clear dish search"
-                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[#737780] hover:bg-[#ECEEF2] hover:text-[#202124]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]" />
+              <input
+                type="text"
+                value={menuSearch}
+                onChange={(e) => setMenuSearch(e.target.value)}
+                placeholder="Search dishes..."
+                className="h-11 w-full rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] pl-9 pr-9 text-sm text-[#202124] placeholder:text-[#9AA0A6] focus:border-[#E85D35] focus:bg-white focus:outline-none"
+              />
+              {menuSearch && (
+                <button
+                  type="button"
+                  onClick={() => setMenuSearch('')}
+                  aria-label="Clear dish search"
+                  className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[#737780] hover:bg-[#ECEEF2] hover:text-[#202124]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setVegOnly((prev) => !prev)}
+              aria-pressed={vegOnly}
+              className={`inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                vegOnly
+                  ? 'border-[#1E8E5A] bg-[#F4FBF7] text-[#156D44]'
+                  : 'border-[#E5E7EB] bg-white text-[#737780] hover:text-[#202124]'
+              }`}
+            >
+              <span className="h-2.5 w-2.5 rounded-xs border border-[#1E8E5A] bg-[#1E8E5A]/25" />
+              Veg
+            </button>
           </div>
 
           {/* Touch-Sized Category Strip */}
@@ -1008,7 +1051,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                       </span>
                     )}
                     {isOrderable && inCartQty > 0 && (
-                      <span className="absolute right-1.5 top-1.5 rounded-md bg-[#202124]/90 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white shadow-2xs">
+                      <span className="absolute right-1.5 top-1.5 rounded-md bg-[#E85D35] px-1.5 py-0.5 font-mono text-[11px] font-bold text-white shadow-2xs">
                         ×{inCartQty}
                       </span>
                     )}
@@ -1104,10 +1147,16 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                 </span>
               </div>
               <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-[#737780]">
-                <span>
+                <span className="inline-flex items-center gap-1.5">
                   {activeOrder.orderType === 'DINE_IN'
                     ? `${activeOrder.guestCount} guests`
                     : 'Takeaway'}
+                  {activeOrder.billFrozen && (
+                    <span className="inline-flex items-center gap-1 rounded bg-[#FFF9ED] px-1.5 py-0.2 text-[10px] font-semibold text-[#925708]">
+                      <Lock className="h-2.5 w-2.5" />
+                      Locked
+                    </span>
+                  )}
                 </span>
                 {unsubmittedCount > 0 && !activeOrder.billFrozen && (
                   <button
@@ -1187,6 +1236,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                               ) : (
                                 <span className="font-mono tabular-nums">
                                   {formatINR(line.unitPriceSnapshot)}
+                                  {activeQty > 1 ? ` · ${formatINR(line.unitPriceSnapshot * activeQty)}` : ''}
                                 </span>
                               )}
                               <span>·</span>
@@ -1553,7 +1603,10 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
             <div className="flex items-center justify-between border-b border-[#E5E7EB] px-6 py-4">
               <div>
                 <h2 className="font-[family-name:var(--font-display)] text-lg font-bold text-[#202124]">
-                  Bill & Split Payment · {activeOrder.tableNumber ? `Table ${activeOrder.tableNumber}` : 'Takeaway'}
+                  Bill &amp; Split Payment ·{' '}
+                  {activeOrder.tableNumber
+                    ? `Table ${activeOrder.tableNumber}${activeOrder.floorName ? ` · ${activeOrder.floorName}` : ''}`
+                    : 'Takeaway'}
                 </h2>
                 <p className="font-mono text-xs text-[#737780] tabular-nums">
                   {activeOrder.billNumber ?? activeOrder.orderNumber} · {outletName}
