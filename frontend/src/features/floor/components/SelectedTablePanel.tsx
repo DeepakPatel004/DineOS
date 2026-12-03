@@ -351,23 +351,23 @@ export const SelectedTablePanel: React.FC<SelectedTablePanelProps> = ({
               )}
             </div>
 
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => onContinueOrder(table, 'view')}
-                className="flex min-h-[48px] items-center justify-center rounded-xl bg-[#202124] px-3 text-xs font-semibold text-white transition-all hover:bg-[#35373B] active:scale-[0.98] whitespace-nowrap"
-              >
-                Open Order
-              </button>
-              <button
-                type="button"
-                onClick={() => onContinueOrder(table, 'add')}
-                className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#202124] transition-all hover:bg-[#F5F6F8] active:scale-[0.98] whitespace-nowrap"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add Items
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => onContinueOrder(table, 'add')}
+              className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#202124] px-4 text-xs font-semibold text-white transition-all hover:bg-[#35373B] active:scale-[0.98]"
+            >
+              {order.items.length === 0 ? (
+                <>
+                  <Plus className="h-4 w-4" />
+                  Add Items to Order
+                </>
+              ) : (
+                <>
+                  Open POS Order
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+            </button>
 
             {!isBillPending ? (
               <button

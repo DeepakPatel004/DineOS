@@ -84,7 +84,14 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   const [isBusy, setIsBusy] = useState(false);
   const [pendingLineIds, setPendingLineIds] = useState<Record<string, boolean>>({});
   const [isCreatingTakeaway, setIsCreatingTakeaway] = useState(false);
-  const [compactTab, setCompactTab] = useState<'menu' | 'cart'>('menu');
+  const [quickAddPromptItem, setQuickAddPromptItem] = useState<{
+    id: string;
+    name: string;
+    price: number;
+  } | null>(null);
+  const [compactTab, setCompactTab] = useState<'menu' | 'cart'>(
+    initialIntent === 'bill' ? 'cart' : 'menu',
+  );
   const consumedInitialBillRef = useRef<string | null>(null);
 
   const canApplyOrderDiscount =
@@ -322,15 +329,26 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   };
 
   const handleAddItem = async (itemId: string) => {
+    const targetItem = draftStockStatus.itemById.get(itemId);
     if (!activeOrder) {
+      const pricing = targetItem
+        ? resolveEffectiveItemPricing(targetItem, categories, outletId)
+        : null;
+      setQuickAddPromptItem({
+        id: itemId,
+        name: targetItem?.name ?? 'Dish',
+        price: pricing?.effectivePrice ?? targetItem?.basePrice ?? 0,
+      });
+      return;
+    }
+    if (activeOrder.billFrozen) {
       onNotify({
-        title: 'Select or open a table first',
-        description: 'Open a table from the Floor screen or start a Takeaway order.',
+        title: 'Order locked after payment started',
+        description: 'Open another table or start a new Takeaway for new dishes.',
         tone: 'warning',
       });
       return;
     }
-    const targetItem = draftStockStatus.itemById.get(itemId);
     const inFlightSameItem = inFlightAddByItemRef.current.get(itemId) ?? 0;
     if (targetItem) {
       const remainingAfterCart = getRemainingPortionsAfterCart(targetItem);
@@ -832,6 +850,38 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     }
   };
 
+  const handleConfirmQuickTakeawayWithDish = async () => {
+    if (!quickAddPromptItem || isCreatingTakeaway || isBusy) return;
+    const itemToAdd = quickAddPromptItem;
+    setIsCreatingTakeaway(true);
+    try {
+      const created = await liveApi.createTakeawayOrder({
+        outletId,
+        customerLabel: 'Counter Walk-in',
+      });
+      await liveApi.addOrderItem(created.id, {menuItemId: itemToAdd.id, quantity: 1});
+      setQuickAddPromptItem(null);
+      await Promise.all([ordersQuery.refetch(), menuBundleQuery.refetch()]);
+      setSelectedOrderId(created.id);
+      void queryClient.invalidateQueries({queryKey: ['kitchen-pantry']});
+      onMutated();
+      onNotify({
+        title: `${created.orderNumber} started with ${itemToAdd.name}`,
+        description: 'Add more dishes or tap Send to Kitchen.',
+        tone: 'success',
+      });
+    } catch (err) {
+      recoverFromConflict();
+      onNotify({
+        title: 'Could not add dish to new order',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        tone: 'error',
+      });
+    } finally {
+      setIsCreatingTakeaway(false);
+    }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white lg:flex-row">
       {/* PANE 1: Active Orders (Horizontal strip on portrait tablet/mobile, ticket rail on landscape tablet/desktop) */}
@@ -1054,6 +1104,18 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
 
         {/* Fast-Tap Landscape Dish Grid */}
         <div className="min-h-0 flex-1 overflow-y-auto bg-[#F5F6F8]/50 p-2.5 lg:p-3 dine-scroll">
+          {!activeOrder && (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F2E6DE] bg-[#FFF8F4] px-3 py-2 text-xs text-[#8B3A1D]">
+              <span>No active order selected — tap any dish to start a Takeaway, or seat a table first.</span>
+              <button
+                type="button"
+                onClick={onReturnToFloor}
+                className="shrink-0 rounded-lg border border-[#E85D35] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#E85D35] hover:bg-[#FFF4F0]"
+              >
+                Pick Table on Floor
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3 xl:grid-cols-4">
             {menuItems.map((item) => {
               const cat = categories.find((c) => c.id === item.categoryId);
@@ -1078,8 +1140,8 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                 <motion.button
                   key={item.id}
                   type="button"
-                  whileTap={isOrderable && activeOrder && !activeOrder.billFrozen ? {scale: 0.965} : undefined}
-                  disabled={!isOrderable || !activeOrder || activeOrder.billFrozen}
+                  whileTap={isOrderable ? {scale: 0.965} : undefined}
+                  disabled={!isOrderable}
                   onClick={() => handleAddItem(item.id)}
                   className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-colors ${
                     isOrderable
@@ -1969,6 +2031,74 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
           </motion.div>
         </motion.div>
       )}
+      </AnimatePresence>
+
+      {/* Quick Start Order Prompt when staff taps a dish with no order/table selected */}
+      <AnimatePresence>
+        {quickAddPromptItem && (
+          <motion.div
+            key="quick-add-prompt-modal"
+            initial={{opacity: 0}}
+            animate={{opacity: 1}}
+            exit={{opacity: 0}}
+            transition={{duration: 0.15}}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#202124]/45 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Start order for selected dish"
+          >
+            <motion.div
+              initial={{opacity: 0, scale: 0.97, y: 8}}
+              animate={{opacity: 1, scale: 1, y: 0}}
+              exit={{opacity: 0, scale: 0.97, y: 8}}
+              transition={{duration: 0.16, ease: [0.16, 1, 0.3, 1]}}
+              className="w-full max-w-sm rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xl"
+            >
+              <h3 className="font-[family-name:var(--font-display)] text-base font-bold text-[#202124]">
+                No table or order selected
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#737780]">
+                Start a new walk-in Takeaway order with{' '}
+                <strong className="text-[#202124]">
+                  {quickAddPromptItem.name} ({formatINR(quickAddPromptItem.price)})
+                </strong>
+                , or pick a dining table on the Floor Map.
+              </p>
+
+              <div className="mt-4 space-y-2">
+                <button
+                  type="button"
+                  disabled={isCreatingTakeaway}
+                  onClick={handleConfirmQuickTakeawayWithDish}
+                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D35] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#D44E28] disabled:opacity-50"
+                >
+                  <ShoppingBag className="h-4 w-4" />
+                  {isCreatingTakeaway ? 'Starting Takeaway...' : 'Start Takeaway & Add Dish'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isCreatingTakeaway}
+                  onClick={() => {
+                    setQuickAddPromptItem(null);
+                    onReturnToFloor();
+                  }}
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#D1D5DB] bg-white px-4 text-xs font-semibold text-[#202124] hover:bg-[#F5F6F8] disabled:opacity-50"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  Pick Table on Floor
+                </button>
+                <button
+                  type="button"
+                  disabled={isCreatingTakeaway}
+                  onClick={() => setQuickAddPromptItem(null)}
+                  className="flex min-h-[38px] w-full items-center justify-center rounded-lg text-xs font-medium text-[#737780] hover:text-[#202124]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
       </AnimatePresence>
     </div>
   );
