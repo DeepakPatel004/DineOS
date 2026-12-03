@@ -77,6 +77,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   const [isBusy, setIsBusy] = useState(false);
   const [pendingLineIds, setPendingLineIds] = useState<Record<string, boolean>>({});
   const [isCreatingTakeaway, setIsCreatingTakeaway] = useState(false);
+  const [compactTab, setCompactTab] = useState<'menu' | 'cart'>('menu');
   const consumedInitialBillRef = useRef<string | null>(null);
 
   const canApplyOrderDiscount =
@@ -181,6 +182,17 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   const unsubmittedCount = activeOrder
     ? activeOrder.lines.reduce((sum, l) => sum + Math.max(0, l.quantity - l.submittedQuantity), 0)
     : 0;
+
+  const activeCartQtyByItemId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const line of activeOrder?.lines ?? []) {
+      const q = line.quantity - line.cancelledQuantity;
+      if (q > 0) {
+        counts[line.itemId] = (counts[line.itemId] ?? 0) + q;
+      }
+    }
+    return counts;
+  }, [activeOrder]);
 
   const orderKots = useMemo(
     () => (activeOrder?.kots ?? []).filter((k) => k.status !== 'CANCELLED'),
@@ -641,7 +653,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-white md:flex-row">
       {/* PANE 1: Active Orders (Horizontal strip on portrait, compact ticket rail on landscape tablet) */}
-      <section className="flex w-full shrink-0 flex-col border-b border-[#E5E7EB] bg-[#F5F6F8]/60 md:h-full md:w-[176px] md:border-b-0 md:border-r lg:w-[196px] xl:w-[216px]">
+      <section className="flex w-full shrink-0 flex-col border-b border-[#E5E7EB] bg-[#F5F6F8]/60 md:h-full md:w-[164px] md:border-b-0 md:border-r lg:w-[192px] xl:w-[216px]">
         <div className="flex items-center justify-between gap-2 border-b border-[#E5E7EB] bg-white px-3 py-2">
           <div className="flex items-baseline gap-1.5">
             <h1 className="font-[family-name:var(--font-display)] text-sm font-bold text-[#202124]">
@@ -678,10 +690,14 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
           ) : (
             openOrders.map((ord) => {
               const isSelected = activeOrder?.id === ord.id;
-              const summaryTotal =
-                ord.lines.length > 0
-                  ? calculateOrderBill(ord).payableTotal
-                  : (ord.payableTotal ?? ord.totalAmount ?? 0);
+              const summaryCalc = ord.lines.length > 0 ? calculateOrderBill(ord) : null;
+              const summaryPayable = summaryCalc
+                ? summaryCalc.payableTotal
+                : (ord.payableTotal ?? ord.totalAmount ?? 0);
+              const summaryDue = summaryCalc
+                ? summaryCalc.outstandingBalance
+                : (ord.outstandingBalance ?? summaryPayable);
+              const hasPaidPartial = (summaryCalc ? summaryCalc.paidTotal : (ord.paidAmount ?? 0)) > 0;
               return (
                 <button
                   key={ord.id}
@@ -718,7 +734,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                       {formatElapsedMinutes(ord.openedAt)}
                     </span>
                     <span className="font-mono font-bold text-[#202124] tabular-nums">
-                      {formatINR(summaryTotal)}
+                      {hasPaidPartial ? `Due ${formatINR(summaryDue)}` : formatINR(summaryPayable)}
                     </span>
                   </div>
                 </button>
@@ -728,11 +744,39 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         </div>
       </section>
 
+      {/* Compact Tablet/Mobile Menu vs Cart Switcher (< 768px only) */}
+      <div className="flex shrink-0 border-b border-[#E5E7EB] bg-[#F5F6F8] px-3 py-1.5 md:hidden">
+        <div className="grid w-full grid-cols-2 gap-1 rounded-lg bg-[#ECEEF2] p-0.5">
+          <button
+            type="button"
+            onClick={() => setCompactTab('menu')}
+            className={`min-h-[38px] rounded-md text-xs font-semibold transition-all ${
+              compactTab === 'menu'
+                ? 'bg-white text-[#202124] shadow-2xs'
+                : 'text-[#737780]'
+            }`}
+          >
+            Menu ({menuItems.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setCompactTab('cart')}
+            className={`min-h-[38px] rounded-md text-xs font-semibold transition-all ${
+              compactTab === 'cart'
+                ? 'bg-white text-[#E85D35] shadow-2xs'
+                : 'text-[#737780]'
+            }`}
+          >
+            Cart {billCalc ? `(${formatINR(billCalc.outstandingBalance > 0 ? billCalc.outstandingBalance : billCalc.payableTotal)})` : ''}
+          </button>
+        </div>
+      </div>
+
       {/* PANE 2 & 3 CONTAINER: Menu Browser + Order Cart */}
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
 
       {/* PANE 2: Fast Category & Menu Browser (Domino's-style touch tiles) */}
-      <section className="flex min-w-0 flex-1 flex-col bg-white">
+      <section className={`${compactTab === 'menu' ? 'flex' : 'hidden'} min-w-0 flex-1 flex-col bg-white md:flex`}>
         <div className="border-b border-[#E5E7EB] px-3 py-2.5">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]" />
@@ -799,6 +843,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                 item.isActive && (cat?.isActive ?? true) && item.outletAvailability[outletId] !== false,
               );
               const pricing = resolveEffectiveItemPricing(item, categories, outletId);
+              const inCartQty = activeCartQtyByItemId[item.id] ?? 0;
 
               return (
                 <button
@@ -808,7 +853,9 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                   onClick={() => handleAddItem(item.id)}
                   className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
                     isOrderable
-                      ? 'border-[#E5E7EB] bg-white hover:border-[#E85D35] active:scale-[0.97] active:bg-[#FFF4F0]'
+                      ? inCartQty > 0
+                        ? 'border-[#F5C3B3] bg-white shadow-2xs hover:border-[#E85D35] active:scale-[0.97] active:bg-[#FFF4F0]'
+                        : 'border-[#E5E7EB] bg-white hover:border-[#E85D35] active:scale-[0.97] active:bg-[#FFF4F0]'
                       : 'cursor-not-allowed border-[#E5E7EB] bg-[#F5F6F8] opacity-60'
                   }`}
                 >
@@ -822,6 +869,11 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                     {!isOrderable && (
                       <span className="absolute right-1.5 top-1.5 rounded bg-[#202124]/85 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                         Out
+                      </span>
+                    )}
+                    {isOrderable && inCartQty > 0 && (
+                      <span className="absolute right-1.5 top-1.5 rounded-md bg-[#202124]/90 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white shadow-2xs">
+                        ×{inCartQty}
                       </span>
                     )}
                     {isOrderable && pricing.discountPercent > 0 && (
@@ -877,7 +929,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       </section>
 
       {/* PANE 3: Order Cart, KOT Submission & Billing */}
-      <aside className="flex h-full w-[268px] shrink-0 flex-col border-l border-[#E5E7EB] bg-white md:w-[280px] lg:w-[298px] xl:w-[324px]">
+      <aside className={`${compactTab === 'cart' ? 'flex w-full' : 'hidden'} h-full shrink-0 flex-col border-l border-[#E5E7EB] bg-white md:flex md:w-[276px] lg:w-[312px] xl:w-[348px]`}>
         {!activeOrder || !billCalc ? (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center">
             <p className="text-sm font-semibold text-[#202124]">No order selected</p>
@@ -1123,6 +1175,22 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
                     {formatINR(billCalc.payableTotal, true)}
                   </span>
                 </div>
+                {billCalc.paidTotal > 0 && (
+                  <>
+                    <div className="flex justify-between pt-0.5 text-[#1E8E5A]">
+                      <span>Paid</span>
+                      <span className="font-mono font-medium tabular-nums">
+                        -{formatINR(billCalc.paidTotal, true)}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between text-xs font-bold text-[#E85D35]">
+                      <span>Balance Due</span>
+                      <span className="font-mono text-sm tabular-nums">
+                        {formatINR(billCalc.outstandingBalance, true)}
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="mt-2.5 space-y-2">

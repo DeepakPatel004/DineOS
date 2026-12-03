@@ -76,6 +76,22 @@ export function createMenuRepo(dbPool) {
       return rows[0] || null;
     },
 
+    async countCategoryItems(client, categoryId, brandId) {
+      const { rows } = await client.query(
+        'SELECT COUNT(*)::int AS cnt FROM menu_item WHERE category_id = $1 AND brand_id = $2',
+        [categoryId, brandId]
+      );
+      return rows[0]?.cnt ?? 0;
+    },
+
+    async deleteCategoryHard(client, categoryId, brandId) {
+      const { rowCount } = await client.query(
+        'DELETE FROM menu_category WHERE id = $1 AND brand_id = $2',
+        [categoryId, brandId]
+      );
+      return rowCount > 0;
+    },
+
     async listOutletMenuItems({ outletId, categoryId, search, onlyOrderable = false, includeInactive = false }) {
       const params = [outletId];
       const filters = ['outlet_id = $1'];

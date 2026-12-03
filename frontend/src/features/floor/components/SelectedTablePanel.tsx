@@ -74,7 +74,7 @@ export const SelectedTablePanel: React.FC<SelectedTablePanelProps> = ({
   return (
     <aside
       aria-label={`Table ${table.tableNumber} details`}
-      className="fixed inset-y-0 right-0 z-40 flex h-full w-full max-w-[336px] shrink-0 flex-col border-l border-[#E5E7EB] bg-white shadow-2xl lg:static lg:z-auto lg:w-[316px] lg:max-w-none lg:shadow-none"
+      className="dine-animate-in fixed inset-y-0 right-0 z-40 flex h-full w-full max-w-[336px] shrink-0 flex-col border-l border-[#E5E7EB] bg-white shadow-2xl lg:static lg:z-auto lg:w-[316px] lg:max-w-none lg:shadow-none"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2 border-b border-[#E5E7EB] px-4 py-3">
@@ -306,6 +306,14 @@ export const SelectedTablePanel: React.FC<SelectedTablePanelProps> = ({
                   {formatINR(order.subtotal, true)}
                 </span>
               </div>
+              {(order.discountAmount ?? 0) > 0 && (
+                <div className="flex justify-between text-[#1E8E5A]">
+                  <span>Discount</span>
+                  <span className="font-mono tabular-nums">
+                    -{formatINR(order.discountAmount ?? 0, true)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span>GST</span>
                 <span className="font-mono text-[#202124] tabular-nums">
@@ -318,20 +326,36 @@ export const SelectedTablePanel: React.FC<SelectedTablePanelProps> = ({
                   {formatINR(order.totalAmount, true)}
                 </span>
               </div>
+              {(order.paidAmount ?? 0) > 0 && (
+                <>
+                  <div className="flex justify-between pt-0.5 text-[#1E8E5A]">
+                    <span>Paid</span>
+                    <span className="font-mono font-medium tabular-nums">
+                      -{formatINR(order.paidAmount ?? 0, true)}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between text-xs font-bold text-[#E85D35]">
+                    <span>Balance Due</span>
+                    <span className="font-mono text-sm tabular-nums">
+                      {formatINR(order.outstandingBalance ?? order.totalAmount, true)}
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="mt-3 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => onContinueOrder(table, 'view')}
-                className="flex min-h-[46px] items-center justify-center rounded-xl bg-[#202124] px-3 text-xs font-semibold text-white transition-all hover:bg-[#35373B] active:scale-[0.98] whitespace-nowrap"
+                className="flex min-h-[48px] items-center justify-center rounded-xl bg-[#202124] px-3 text-xs font-semibold text-white transition-all hover:bg-[#35373B] active:scale-[0.98] whitespace-nowrap"
               >
                 Open Order
               </button>
               <button
                 type="button"
                 onClick={() => onContinueOrder(table, 'add')}
-                className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#202124] transition-all hover:bg-[#F5F6F8] active:scale-[0.98] whitespace-nowrap"
+                className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#202124] transition-all hover:bg-[#F5F6F8] active:scale-[0.98] whitespace-nowrap"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add Items
@@ -343,7 +367,7 @@ export const SelectedTablePanel: React.FC<SelectedTablePanelProps> = ({
                 type="button"
                 disabled={isRequestingBill || order.items.length === 0}
                 onClick={() => onRequestBill({tableId: table.id, orderId: order.id})}
-                className="mt-2 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-[#ECC57B] bg-[#FFF9ED] px-4 text-xs font-semibold text-[#925708] transition-all hover:bg-[#FCECC8] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+                className="mt-2 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-[#ECC57B] bg-[#FFF9ED] px-4 text-xs font-semibold text-[#925708] transition-all hover:bg-[#FCECC8] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {isRequestingBill ? (
                   <>
@@ -361,10 +385,10 @@ export const SelectedTablePanel: React.FC<SelectedTablePanelProps> = ({
               <button
                 type="button"
                 onClick={() => onContinueOrder(table, 'bill')}
-                className="mt-2 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D35] px-4 text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98]"
+                className="mt-2 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#E85D35] px-4 text-xs font-semibold text-white transition-all hover:bg-[#D44E28] active:scale-[0.98]"
               >
                 <ReceiptText className="h-4 w-4" />
-                Bill & Pay ({formatINR(order.totalAmount)})
+                Bill & Pay ({formatINR(order.outstandingBalance ?? order.totalAmount)})
               </button>
             )}
           </div>

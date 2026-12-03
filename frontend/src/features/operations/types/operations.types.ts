@@ -221,9 +221,12 @@ export interface ManagedOrder {
   billNumber?: string;
   billFrozen: boolean;
   subtotal?: number;
+  discountAmount?: number;
   taxAmount?: number;
   totalAmount?: number;
   payableTotal?: number;
+  paidAmount?: number;
+  outstandingBalance?: number;
   payments: PaymentRecord[];
   kots?: Array<{id: string; kotNumber: string; status: KotStatus}>;
 }

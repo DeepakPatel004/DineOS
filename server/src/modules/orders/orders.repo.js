@@ -462,10 +462,15 @@ export function createOrdersRepo(dbPool) {
            u.full_name AS server_name,
            COALESCE(b.is_frozen, FALSE) AS bill_frozen,
            b.bill_number,
+           b.subtotal AS bill_subtotal,
+           b.discount_amount AS bill_discount_amount,
+           b.tax_amount AS bill_tax_amount,
            b.payable_amount AS bill_payable_amount,
+           COALESCE(b.paid_amount, 0)::numeric(12,2) AS bill_paid_amount,
            COALESCE(ol_agg.subtotal, 0)::numeric(12,2) AS subtotal,
            COALESCE(ol_agg.tax_amount, 0)::numeric(12,2) AS tax_amount,
-           COALESCE(ol_agg.item_count, 0)::int AS item_count
+           COALESCE(ol_agg.item_count, 0)::int AS item_count,
+           COALESCE(ol_agg.calc_lines_json, '[]'::json) AS calc_lines_json
          FROM orders o
          LEFT JOIN dining_table dt ON dt.id = o.table_id
          LEFT JOIN app_user u ON u.id = o.created_by
@@ -474,7 +479,18 @@ export function createOrdersRepo(dbPool) {
            SELECT
              SUM((ol.quantity - ol.cancelled_quantity) * ol.unit_price_snapshot) AS subtotal,
              SUM(ROUND(((ol.quantity - ol.cancelled_quantity) * ol.unit_price_snapshot * ol.tax_rate_snapshot) / 100.0, 2)) AS tax_amount,
-             SUM(ol.quantity - ol.cancelled_quantity) AS item_count
+             SUM(ol.quantity - ol.cancelled_quantity) AS item_count,
+             JSON_AGG(
+               JSON_BUILD_OBJECT(
+                 'id', ol.id,
+                 'itemNameSnapshot', ol.item_name_snapshot,
+                 'quantity', (ol.quantity - ol.cancelled_quantity),
+                 'cancelledQuantity', 0,
+                 'unitPriceSnapshot', ol.unit_price_snapshot,
+                 'taxRateSnapshot', ol.tax_rate_snapshot
+               )
+               ORDER BY ol.created_at ASC, ol.id ASC
+             ) FILTER (WHERE (ol.quantity - ol.cancelled_quantity) > 0) AS calc_lines_json
            FROM order_line ol
            WHERE ol.order_id = o.id
          ) ol_agg ON TRUE

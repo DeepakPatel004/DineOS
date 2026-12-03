@@ -400,4 +400,29 @@ describe.skipIf(!hasTestDb)('Phase 3 — Menu, Dish Image Abstraction, Availabil
     expect(deleteOutletRes.status).toBe(200);
     expect(deleteOutletRes.body.data.deleted).toBe(true);
   });
+
+  it('blocks deleting non-empty categories and deletes empty categories cleanly', async () => {
+    const catList = await request(app)
+      .get('/api/menu/categories?includeInactive=true')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const nonEmptyCat = catList.body.data[0];
+
+    const blockedRes = await request(app)
+      .delete(`/api/menu/categories/${nonEmptyCat.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(blockedRes.status).toBe(409);
+    expect(blockedRes.body.error.code).toBe('CATEGORY_HAS_ITEMS');
+
+    const emptyCatRes = await request(app)
+      .post('/api/menu/categories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Temporary Combos', displayOrder: 99 });
+    expect(emptyCatRes.status).toBe(201);
+
+    const deletedRes = await request(app)
+      .delete(`/api/menu/categories/${emptyCatRes.body.data.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(deletedRes.status).toBe(200);
+    expect(deletedRes.body.data.deleted).toBe(true);
+  });
 });

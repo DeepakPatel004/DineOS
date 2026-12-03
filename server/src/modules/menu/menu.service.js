@@ -153,6 +153,34 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
       });
     },
 
+    async deleteCategory({ actor, categoryId }) {
+      return withTransaction(dbPool, async (client) => {
+        const existing = await menuRepo.findCategoryById(client, categoryId, actor.brandId);
+        if (!existing) {
+          throw notFound('Menu category not found.');
+        }
+
+        const dishCount = await menuRepo.countCategoryItems(client, categoryId, actor.brandId);
+        if (dishCount > 0) {
+          throw conflict(
+            'CATEGORY_HAS_ITEMS',
+            `Move or delete the ${dishCount} dish${dishCount === 1 ? '' : 'es'} in "${existing.name}" before deleting this category.`
+          );
+        }
+
+        await menuRepo.deleteCategoryHard(client, categoryId, actor.brandId);
+        await menuRepo.writeAuditLog(client, {
+          brandId: actor.brandId,
+          actorUserId: actor.id,
+          action: 'CATEGORY_DELETED',
+          entityType: 'menu_category',
+          entityId: categoryId,
+          metadata: { name: existing.name },
+        });
+        return { id: categoryId, deleted: true };
+      });
+    },
+
     async listItems({ actor, query }) {
       const { outletId, categoryId, search, onlyOrderable, includeInactive } = query;
 

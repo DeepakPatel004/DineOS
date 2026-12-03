@@ -11,6 +11,7 @@ import {
 } from '../../common/idempotency/idempotency.js';
 import { roundHalfUp2, toDecimal, toMoneyNumber } from '../../common/money/money.js';
 import { resolveEffectiveMenuPricing } from '../../common/money/menuPricing.js';
+import { calculateBillAmounts } from '../billing/billing.calculator.js';
 
 function getCurrentIstYear() {
   return new Intl.DateTimeFormat('en-CA', {
@@ -152,19 +153,30 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
       });
 
       return rows.map((r) => {
-        const subtotal = Number(r.subtotal || 0);
-        const taxAmount = Number(r.tax_amount || 0);
+        const paidAmount = Number(r.bill_paid_amount || 0);
+        let subtotal = Number(r.subtotal || 0);
+        let discountAmount = 0;
+        let taxAmount = Number(r.tax_amount || 0);
         let payableTotal = Number((subtotal + taxAmount).toFixed(2));
+
         if (r.bill_payable_amount !== null && r.bill_payable_amount !== undefined) {
+          subtotal = Number(r.bill_subtotal ?? subtotal);
+          discountAmount = Number(r.bill_discount_amount ?? 0);
+          taxAmount = Number(r.bill_tax_amount ?? taxAmount);
           payableTotal = Number(r.bill_payable_amount);
-        } else if (r.discount_type && r.discount_value !== null && subtotal > 0) {
-          const val = Number(r.discount_value || 0);
-          const ratio =
-            r.discount_type === 'PERCENTAGE'
-              ? Math.max(0, Math.min(1, 1 - val / 100))
-              : Math.max(0, 1 - Math.min(subtotal, val) / subtotal);
-          payableTotal = Number(((subtotal + taxAmount) * ratio).toFixed(2));
+        } else {
+          const calc = calculateBillAmounts({
+            lines: Array.isArray(r.calc_lines_json) ? r.calc_lines_json : [],
+            discountType: r.discount_type,
+            discountValue: r.discount_value,
+            existingPaidAmount: paidAmount,
+          });
+          subtotal = calc.subtotalNumber;
+          discountAmount = calc.discountAmountNumber;
+          taxAmount = calc.taxAmountNumber;
+          payableTotal = calc.payableAmountNumber;
         }
+        const outstandingBalance = Math.max(0, Number((payableTotal - paidAmount).toFixed(2)));
         return {
           id: r.id,
           outletId: r.outlet_id,
@@ -187,9 +199,12 @@ export function createOrdersService({ ordersRepo, dbPool, sendStockCheckMode = '
           billNumber: r.bill_number,
           itemCount: r.item_count,
           subtotal,
+          discountAmount,
           taxAmount,
           totalAmount: payableTotal,
           payableTotal,
+          paidAmount,
+          outstandingBalance,
         };
       });
     },

@@ -1,7 +1,6 @@
 import React, {useMemo, useRef, useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {
-  Building2,
   Check,
   Edit3,
   ImagePlus,
@@ -50,12 +49,11 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
   onNotify,
 }) => {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
-  const [previewOutletId, setPreviewOutletId] = useState<string>(
-    activeOutletId || outlets[0]?.id || '',
-  );
   const [search, setSearch] = useState('');
   const [showDisabled, setShowDisabled] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [editingCategoryName, setEditingCategoryName] = useState('');
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
@@ -107,12 +105,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
     staleTime: 20_000,
   });
 
-  const effectivePreviewOutletId = outlets.some((o) => o.id === previewOutletId)
-    ? previewOutletId
-    : (outlets[0]?.id ?? '');
-
-  const previewOutletName =
-    outlets.find((o) => o.id === effectivePreviewOutletId)?.name ?? 'Outlet';
+  const defaultPricingOutletId = activeOutletId || outlets[0]?.id || '';
 
   const categories = useMemo(
     () => [...(categoriesQuery.data ?? [])].sort((a, b) => a.displayOrder - b.displayOrder),
@@ -198,6 +191,68 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
       onNotify({
         title: 'Could not update category',
         description: err instanceof Error ? err.message : 'Try again.',
+        tone: 'error',
+      });
+    } finally {
+      setBusyToggleKeys((prev) => ({...prev, [busyKey]: false}));
+    }
+  };
+
+  const handleRenameCategory = async (cat: MenuCategory) => {
+    const trimmed = editingCategoryName.trim();
+    if (!trimmed || trimmed === cat.name) {
+      setEditingCategoryId(null);
+      return;
+    }
+    const busyKey = `cat-rename:${cat.id}`;
+    if (busyToggleKeys[busyKey]) return;
+    setBusyToggleKeys((prev) => ({...prev, [busyKey]: true}));
+    try {
+      await liveApi.updateCategory(cat.id, {name: trimmed});
+      setEditingCategoryId(null);
+      await Promise.all([categoriesQuery.refetch(), itemsQuery.refetch()]);
+      onMutated();
+      onNotify({
+        title: `Category renamed to "${trimmed}"`,
+        tone: 'success',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Could not rename category',
+        description: err instanceof Error ? err.message : 'Check category name.',
+        tone: 'error',
+      });
+    } finally {
+      setBusyToggleKeys((prev) => ({...prev, [busyKey]: false}));
+    }
+  };
+
+  const handleDeleteCategory = async (cat: MenuCategory, dishCount: number) => {
+    if (dishCount > 0) {
+      onNotify({
+        title: `Cannot delete "${cat.name}" yet`,
+        description: `Move or delete all ${dishCount} dish${dishCount === 1 ? '' : 'es'} in this category first.`,
+        tone: 'warning',
+      });
+      return;
+    }
+    if (!window.confirm(`Delete empty category "${cat.name}"?`)) return;
+    const busyKey = `cat-del:${cat.id}`;
+    if (busyToggleKeys[busyKey]) return;
+    setBusyToggleKeys((prev) => ({...prev, [busyKey]: true}));
+    try {
+      await liveApi.deleteCategory(cat.id);
+      if (selectedCategoryId === cat.id) setSelectedCategoryId('ALL');
+      await Promise.all([categoriesQuery.refetch(), itemsQuery.refetch()]);
+      onMutated();
+      onNotify({
+        title: `Category "${cat.name}" deleted`,
+        tone: 'info',
+      });
+    } catch (err) {
+      onNotify({
+        title: 'Could not delete category',
+        description: err instanceof Error ? err.message : 'Remove dishes in this category first.',
         tone: 'error',
       });
     } finally {
@@ -626,22 +681,9 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
           <h1 className="font-[family-name:var(--font-display)] text-base font-bold tracking-[-0.02em] text-[#202124]">
             Menu
           </h1>
-
-          <div className="flex h-10 items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F5F6F8] px-3">
-            <Building2 className="h-3.5 w-3.5 text-[#E85D35]" />
-            <select
-              aria-label="Preview menu prices for outlet"
-              value={effectivePreviewOutletId}
-              onChange={(e) => setPreviewOutletId(e.target.value)}
-              className="h-full bg-transparent pr-1 text-xs font-semibold text-[#202124] focus:outline-none"
-            >
-              {outlets.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <span className="hidden text-xs text-[#737780] sm:inline">
+            Brand catalog & per-outlet availability
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -737,35 +779,112 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div
-                        className={`text-sm font-semibold ${
-                          cat.isActive ? 'text-[#202124]' : 'text-[#9AA0A6] line-through'
-                        }`}
-                      >
-                        {cat.name}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-[#737780]">
-                        {dishCount} dishes · {cat.isActive ? 'Active' : 'Disabled'}
-                      </div>
+                    <div className="min-w-0 flex-1">
+                      {editingCategoryId === cat.id ? (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex items-center gap-1"
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={editingCategoryName}
+                            onChange={(e) => setEditingCategoryName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleRenameCategory(cat);
+                              } else if (e.key === 'Escape') {
+                                setEditingCategoryId(null);
+                              }
+                            }}
+                            className="h-8 min-w-0 flex-1 rounded-md border border-[#E85D35] bg-white px-2 text-xs font-semibold text-[#202124] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRenameCategory(cat)}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#202124] text-white"
+                            title="Save category name"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingCategoryId(null)}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#E5E7EB] text-[#737780]"
+                            title="Cancel rename"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div
+                            className={`text-sm font-semibold ${
+                              cat.isActive ? 'text-[#202124]' : 'text-[#9AA0A6] line-through'
+                            }`}
+                          >
+                            {cat.name}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[#737780]">
+                            {dishCount} {dishCount === 1 ? 'dish' : 'dishes'} · {cat.isActive ? 'Active' : 'Disabled'}
+                          </div>
+                        </>
+                      )}
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={Boolean(busyToggleKeys[`cat:${cat.id}`])}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleCategory(cat);
-                      }}
-                      title={cat.isActive ? `Disable all ${cat.name}` : `Enable ${cat.name}`}
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-[0.95] disabled:opacity-50 ${
-                        cat.isActive
-                          ? 'border-[#B7E4CC] bg-[#F4FBF7] text-[#1E8E5A]'
-                          : 'border-[#F5C3B3] bg-[#FFF4F0] text-[#E85D35]'
-                      }`}
-                    >
-                      <Power className="h-4 w-4" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingCategoryId(cat.id);
+                          setEditingCategoryName(cat.name);
+                        }}
+                        title={`Rename ${cat.name}`}
+                        aria-label={`Rename ${cat.name}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#737780] transition-colors hover:bg-[#F5F6F8] hover:text-[#202124]"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyToggleKeys[`cat-del:${cat.id}`])}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteCategory(cat, dishCount);
+                        }}
+                        title={
+                          dishCount > 0
+                            ? `Move or remove ${dishCount} dish(es) to delete`
+                            : `Delete ${cat.name}`
+                        }
+                        aria-label={`Delete ${cat.name}`}
+                        className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                          dishCount === 0
+                            ? 'border-[#E5E7EB] bg-white text-[#737780] hover:border-[#F5C3B3] hover:bg-[#FFF4F0] hover:text-[#E85D35]'
+                            : 'border-[#E5E7EB] bg-[#F5F6F8] text-[#9AA0A6]'
+                        }`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyToggleKeys[`cat:${cat.id}`])}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleCategory(cat);
+                        }}
+                        title={cat.isActive ? `Disable all ${cat.name}` : `Enable ${cat.name}`}
+                        className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-all active:scale-[0.95] disabled:opacity-50 ${
+                          cat.isActive
+                            ? 'border-[#B7E4CC] bg-[#F4FBF7] text-[#1E8E5A]'
+                            : 'border-[#F5C3B3] bg-[#FFF4F0] text-[#E85D35]'
+                        }`}
+                      >
+                        <Power className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
 
                   {/* Category Discount: Off / On -> Multi-Restaurant + All Restaurants -> Set */}
@@ -968,7 +1087,7 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
             <thead className="sticky top-0 z-10 border-b border-[#E5E7EB] bg-[#F5F6F8] text-xs font-semibold text-[#737780]">
               <tr>
                 <th className="py-3 pl-5 pr-3">Dish</th>
-                <th className="px-3 py-3 text-right">Price ({previewOutletName})</th>
+                <th className="px-3 py-3 text-right">Price</th>
                 <th className="px-3 py-3 text-right">Tax</th>
                 <th className="px-3 py-3 text-center">Global</th>
                 {outlets.map((o) => (
@@ -986,15 +1105,18 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                 const pricing = resolveEffectiveItemPricing(
                   item,
                   categories,
-                  effectivePreviewOutletId,
+                  defaultPricingOutletId,
                 );
                 const anyOutletAvailable = outlets.some((o) => Boolean(item.outletAvailability[o.id]));
-                const previewOutletAvailable = Boolean(
-                  effectivePreviewOutletId && item.outletAvailability[effectivePreviewOutletId],
-                );
-                const previewShortages =
-                  effectivePreviewOutletId && item.isActive && !catDisabled && previewOutletAvailable
-                    ? getShortageIngredientsForOutlet(item.id, effectivePreviewOutletId)
+                const outletShortageAlerts =
+                  item.isActive && !catDisabled
+                    ? outlets
+                        .filter((o) => Boolean(item.outletAvailability[o.id]))
+                        .map((o) => ({
+                          outletName: o.name,
+                          missing: getShortageIngredientsForOutlet(item.id, o.id),
+                        }))
+                        .filter((entry) => entry.missing.length > 0)
                     : [];
 
                 return (
@@ -1059,15 +1181,16 @@ export const MenuAdminScreen: React.FC<MenuAdminScreenProps> = ({
                                 Off in all outlets
                               </span>
                             )}
-                            {previewShortages.length > 0 && (
+                            {outletShortageAlerts.map((alert) => (
                               <span
-                                title={`Missing stock in ${previewOutletName}: ${previewShortages.join(', ')}`}
+                                key={alert.outletName}
+                                title={`Missing stock in ${alert.outletName}: ${alert.missing.join(', ')}`}
                                 className="rounded border border-[#F5C3B3] bg-[#FFF4F0] px-1.5 py-0.5 text-[10px] font-semibold text-[#B84220]"
                               >
-                                Stock low in {previewOutletName}: {previewShortages[0]}
-                                {previewShortages.length > 1 ? ` +${previewShortages.length - 1}` : ''}
+                                Stock low in {alert.outletName}: {alert.missing[0]}
+                                {alert.missing.length > 1 ? ` +${alert.missing.length - 1}` : ''}
                               </span>
-                            )}
+                            ))}
                           </div>
                         </div>
                       </div>

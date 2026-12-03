@@ -1,5 +1,6 @@
 import { withTransaction } from '../../common/db/pool.js';
 import { badRequest, conflict, notFound } from '../../common/errors/AppError.js';
+import { calculateBillAmounts } from '../billing/billing.calculator.js';
 
 export const FLOOR_CANVAS = {
   MAX_WIDTH: 1400,
@@ -138,9 +139,53 @@ function deriveTableStatus(orderStatus) {
 
 function mapTableRow(row) {
   const derivedStatus = deriveTableStatus(row.order_status);
-  const subtotal = Number(row.order_subtotal || 0);
-  const taxAmount = Number(row.order_tax_amount || 0);
-  const totalAmount = Number((subtotal + taxAmount).toFixed(2));
+  const mappedItems = Array.isArray(row.active_items_json)
+    ? row.active_items_json.map((it) => ({
+        id: it.id,
+        menuItemId: it.menuItemId,
+        name: it.name,
+        quantity: Number(it.quantity),
+        unitPrice: Number(it.unitPrice),
+        taxRate: Number(it.taxRate),
+        submittedQuantity: Number(it.submittedQuantity),
+        status: it.status,
+        notes: it.notes || '',
+      }))
+    : [];
+
+  let subtotal = Number(row.order_subtotal || 0);
+  let discountAmount = 0;
+  let taxAmount = Number(row.order_tax_amount || 0);
+  let totalAmount = Number((subtotal + taxAmount).toFixed(2));
+  const paidAmount = Number(row.bill_paid_amount || 0);
+
+  if (row.order_id) {
+    if (row.bill_payable_amount !== null && row.bill_payable_amount !== undefined) {
+      subtotal = Number(row.bill_subtotal ?? subtotal);
+      discountAmount = Number(row.bill_discount_amount ?? 0);
+      taxAmount = Number(row.bill_tax_amount ?? taxAmount);
+      totalAmount = Number(row.bill_payable_amount);
+    } else {
+      const calc = calculateBillAmounts({
+        lines: mappedItems.map((it) => ({
+          id: it.id,
+          itemNameSnapshot: it.name,
+          quantity: it.quantity,
+          cancelledQuantity: 0,
+          unitPriceSnapshot: it.unitPrice,
+          taxRateSnapshot: it.taxRate,
+        })),
+        discountType: row.order_discount_type,
+        discountValue: row.order_discount_value,
+        existingPaidAmount: paidAmount,
+      });
+      subtotal = calc.subtotalNumber;
+      discountAmount = calc.discountAmountNumber;
+      taxAmount = calc.taxAmountNumber;
+      totalAmount = calc.payableAmountNumber;
+    }
+  }
+  const outstandingBalance = Math.max(0, Number((totalAmount - paidAmount).toFixed(2)));
   const elapsedMinutes = row.opened_at
     ? Math.max(0, Math.floor((Date.now() - new Date(row.opened_at).getTime()) / 60_000))
     : 0;
@@ -172,28 +217,21 @@ function mapTableRow(row) {
           serverName: row.server_name || 'Staff',
           notes: row.order_notes || '',
           itemCount: row.order_item_count,
-          items: Array.isArray(row.active_items_json)
-            ? row.active_items_json.map((it) => ({
-                id: it.id,
-                menuItemId: it.menuItemId,
-                name: it.name,
-                quantity: Number(it.quantity),
-                unitPrice: Number(it.unitPrice),
-                taxRate: Number(it.taxRate),
-                submittedQuantity: Number(it.submittedQuantity),
-                status: it.status,
-                notes: it.notes || '',
-              }))
-            : [],
+          items: mappedItems,
           kotSummary: {
             totalKots: row.total_kots,
             pendingCount: row.pending_kots,
             preparingCount: row.preparing_kots,
             readyCount: row.ready_kots,
           },
+          billNumber: row.bill_number || null,
+          billFrozen: Boolean(row.bill_frozen),
           subtotal,
+          discountAmount,
           taxAmount,
           totalAmount,
+          paidAmount,
+          outstandingBalance,
         }
       : null,
   };

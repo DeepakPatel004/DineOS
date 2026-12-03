@@ -156,6 +156,12 @@ export function createMenuRouter({ env, dbPool, imageStorage } = {}) {
     validate({ params: categoryIdParamsSchema, body: updateCategorySchema }),
     controller.updateCategory
   );
+  router.delete(
+    '/categories/:categoryId',
+    requireRole('BRAND_ADMIN'),
+    validate({ params: categoryIdParamsSchema }),
+    controller.deleteCategory
+  );
 
   // Items
   router.get('/items', validate({ query: listItemsQuerySchema }), controller.listItems);

@@ -47,6 +47,15 @@ export function createTablesRepo(dbPool) {
            o.guest_count,
            o.opened_at,
            o.notes AS order_notes,
+           o.discount_type AS order_discount_type,
+           o.discount_value AS order_discount_value,
+           b.bill_number,
+           COALESCE(b.is_frozen, FALSE) AS bill_frozen,
+           b.subtotal AS bill_subtotal,
+           b.discount_amount AS bill_discount_amount,
+           b.tax_amount AS bill_tax_amount,
+           b.payable_amount AS bill_payable_amount,
+           COALESCE(b.paid_amount, 0)::numeric(12,2) AS bill_paid_amount,
            u.full_name AS server_name,
            COALESCE(ol_agg.subtotal, 0)::numeric(12,2) AS order_subtotal,
            COALESCE(ol_agg.tax_amount, 0)::numeric(12,2) AS order_tax_amount,
@@ -62,6 +71,7 @@ export function createTablesRepo(dbPool) {
           AND o.order_type = 'DINE_IN'
           AND o.status IN ('DRAFT', 'ACTIVE', 'READY_FOR_BILLING')
          LEFT JOIN app_user u ON u.id = o.created_by
+         LEFT JOIN bill b ON b.order_id = o.id
          LEFT JOIN LATERAL (
            SELECT
              SUM((ol.quantity - ol.cancelled_quantity) * ol.unit_price_snapshot) AS subtotal,

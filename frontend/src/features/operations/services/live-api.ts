@@ -139,9 +139,17 @@ export function mapApiTable(raw: any): FloorTable {
             notes: it.notes ?? undefined,
           };
         }),
+        billNumber: raw.activeOrder.billNumber ?? null,
+        billFrozen: Boolean(raw.activeOrder.billFrozen),
         subtotal: Number(raw.activeOrder.subtotal ?? 0),
+        discountAmount: Number(raw.activeOrder.discountAmount ?? 0),
         taxAmount: Number(raw.activeOrder.taxAmount ?? 0),
         totalAmount: Number(raw.activeOrder.totalAmount ?? 0),
+        paidAmount: Number(raw.activeOrder.paidAmount ?? 0),
+        outstandingBalance:
+          raw.activeOrder.outstandingBalance !== undefined
+            ? Number(raw.activeOrder.outstandingBalance)
+            : Number(raw.activeOrder.totalAmount ?? 0),
       }
     : null;
 
@@ -206,6 +214,7 @@ export function mapApiOrder(raw: any, payments: PaymentRecord[] = []): ManagedOr
     billNumber: raw.billNumber ?? undefined,
     billFrozen: Boolean(raw.billFrozen),
     subtotal: raw.subtotal !== undefined ? Number(raw.subtotal) : undefined,
+    discountAmount: raw.discountAmount !== undefined ? Number(raw.discountAmount) : undefined,
     taxAmount: raw.taxAmount !== undefined ? Number(raw.taxAmount) : undefined,
     totalAmount: raw.totalAmount !== undefined ? Number(raw.totalAmount) : undefined,
     payableTotal:
@@ -214,6 +223,14 @@ export function mapApiOrder(raw: any, payments: PaymentRecord[] = []): ManagedOr
         : raw.totalAmount !== undefined
           ? Number(raw.totalAmount)
           : undefined,
+    paidAmount:
+      raw.paidAmount !== undefined
+        ? Number(raw.paidAmount)
+        : payments.length > 0
+          ? payments.reduce((sum, p) => sum + p.amount, 0)
+          : undefined,
+    outstandingBalance:
+      raw.outstandingBalance !== undefined ? Number(raw.outstandingBalance) : undefined,
     payments,
     kots: Array.isArray(raw.kots)
       ? raw.kots.map((k: any) => ({id: k.id, kotNumber: k.kotNumber, status: k.status}))
@@ -349,6 +366,7 @@ function formatAuditActionLabel(action: string): string {
     TABLE_REMOVED: 'Table Removed',
     CATEGORY_CREATED: 'Category Created',
     CATEGORY_UPDATED: 'Category Updated',
+    CATEGORY_DELETED: 'Category Deleted',
     MENU_ITEM_CREATED: 'Dish Added',
     MENU_ITEM_UPDATED: 'Dish Updated',
     MENU_ITEM_DELETED: 'Dish Deleted',
@@ -767,6 +785,10 @@ export const liveApi = {
   ): Promise<MenuCategory> {
     const row = await apiClient.patch<any>(`/api/menu/categories/${categoryId}`, input);
     return mapApiCategory(row);
+  },
+
+  async deleteCategory(categoryId: string): Promise<{id: string; deleted: boolean}> {
+    return apiClient.delete(`/api/menu/categories/${categoryId}`);
   },
 
   async listBrandMenuItems(includeInactive = true): Promise<MenuItem[]> {

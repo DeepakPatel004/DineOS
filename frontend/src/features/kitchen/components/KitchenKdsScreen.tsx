@@ -1,9 +1,45 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
-import {AlertCircle, CheckCircle2, ChefHat, Clock, Flame, History, RefreshCw} from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChefHat,
+  Clock,
+  Flame,
+  History,
+  RefreshCw,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import {liveApi} from '@/src/features/operations/services/live-api';
 import type {KitchenTicket, StaffUser} from '@/src/features/operations/types/operations.types';
 import {formatElapsedMinutes} from '@/src/utils/format';
+
+function playKitchenChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const playTone = (freq: number, start: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.12, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + duration);
+    };
+    playTone(587.33, now, 0.16);
+    playTone(880, now + 0.14, 0.24);
+  } catch {
+    // Ignore audio context autoplay restrictions cleanly
+  }
+}
 
 interface KitchenKdsScreenProps {
   outletId: string;
@@ -24,6 +60,8 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
   const [ticketErrors, setTicketErrors] = useState<Record<string, string>>({});
   const [busyTicketIds, setBusyTicketIds] = useState<Record<string, boolean>>({});
   const [viewMode, setViewMode] = useState<'QUEUE' | 'HISTORY'>('QUEUE');
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const seenKotIdsRef = useRef<Set<string> | null>(null);
 
   // 5-second KDS live age & queue polling tick (Part C.1 & E of PDF)
   useEffect(() => {
@@ -52,6 +90,18 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
   const newTickets = outletKots.filter((k) => k.status === 'NEW');
   const preparingTickets = outletKots.filter((k) => k.status === 'PREPARING');
   const readyTickets = outletKots.filter((k) => k.status === 'READY');
+
+  useEffect(() => {
+    if (!ticketsQuery.data) return;
+    const currentNewIds = new Set(newTickets.map((t) => t.id));
+    if (seenKotIdsRef.current !== null) {
+      const hasArrival = newTickets.some((t) => !seenKotIdsRef.current!.has(t.id));
+      if (hasArrival && soundEnabled) {
+        playKitchenChime();
+      }
+    }
+    seenKotIdsRef.current = currentNewIds;
+  }, [ticketsQuery.data, newTickets, soundEnabled]);
   const historyTickets = useMemo(
     () =>
       allOutletKots
@@ -139,14 +189,25 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
 
   const renderTicketCard = (kot: KitchenTicket) => {
     const ageMins = Math.floor((nowMs - new Date(kot.createdAt).getTime()) / 60000);
-    const ageColorClass =
-      ageMins >= 20 ? 'text-[#E85D35]' : ageMins >= 12 ? 'text-[#C97A10]' : 'text-[#737780]';
+    const isUrgent = ageMins >= 20 && kot.status !== 'READY';
+    const isWarn = ageMins >= 12 && !isUrgent && kot.status !== 'READY';
+    const ageColorClass = isUrgent
+      ? 'bg-[#FFF4F0] text-[#E85D35] border-[#F5C3B3]'
+      : isWarn
+        ? 'bg-[#FFF9ED] text-[#C97A10] border-[#F6D79A]'
+        : 'bg-[#F5F6F8] text-[#737780] border-[#E5E7EB]';
     const inlineError = ticketErrors[kot.id];
 
     return (
       <article
         key={kot.id}
-        className="rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-2xs"
+        className={`dine-animate-in rounded-xl border bg-white p-4 shadow-2xs transition-shadow hover:shadow-xs ${
+          isUrgent
+            ? 'border-[#F5C3B3] border-l-4 border-l-[#E85D35]'
+            : isWarn
+              ? 'border-[#F6D79A] border-l-4 border-l-[#C97A10]'
+              : 'border-[#E5E7EB]'
+        }`}
       >
         {/* Ticket Metadata Header — Strictly ZERO prices for Kitchen Staff! */}
         <div className="flex items-start justify-between gap-2 border-b border-[#ECEEF2] pb-2.5">
@@ -165,7 +226,7 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
             </div>
           </div>
 
-          <span className={`inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums ${ageColorClass}`}>
+          <span className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums ${ageColorClass}`}>
             <Clock className="h-3.5 w-3.5" />
             {formatElapsedMinutes(kot.createdAt, nowMs)}
           </span>
@@ -281,6 +342,20 @@ export const KitchenKdsScreen: React.FC<KitchenKdsScreenProps> = ({
               History ({historyTickets.length})
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => setSoundEnabled((prev) => !prev)}
+            title={soundEnabled ? 'Mute new-ticket chime' : 'Enable new-ticket chime'}
+            aria-label={soundEnabled ? 'Mute new-ticket chime' : 'Enable new-ticket chime'}
+            className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+              soundEnabled
+                ? 'border-[#B7E4CC] bg-[#F4FBF7] text-[#156D44]'
+                : 'border-[#E5E7EB] bg-white text-[#737780]'
+            }`}
+          >
+            {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+            <span className="hidden sm:inline">{soundEnabled ? 'Sound On' : 'Muted'}</span>
+          </button>
           <button
             type="button"
             disabled={ticketsQuery.isFetching}

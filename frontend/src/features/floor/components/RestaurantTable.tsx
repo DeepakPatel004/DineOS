@@ -143,9 +143,15 @@ export const RestaurantTable: React.FC<RestaurantTableProps> = ({
   const elapsedLabel = table.activeOrder
     ? formatElapsedMinutes(table.activeOrder.openedAt, nowMs)
     : null;
+  const displayBalance = table.activeOrder
+    ? (table.activeOrder.outstandingBalance ?? table.activeOrder.totalAmount)
+    : 0;
+  const hasPartialPaid = Boolean(table.activeOrder && (table.activeOrder.paidAmount ?? 0) > 0);
   const totalLabel =
     table.activeOrder && table.activeOrder.totalAmount > 0
-      ? formatINR(table.activeOrder.totalAmount)
+      ? hasPartialPaid
+        ? `Due ${formatINR(displayBalance)}`
+        : formatINR(table.activeOrder.totalAmount)
       : table.activeOrder
         ? 'Draft'
         : null;

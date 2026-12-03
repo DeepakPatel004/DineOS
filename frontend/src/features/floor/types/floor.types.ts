@@ -89,9 +89,14 @@ export interface ActiveOrderSummary {
     readyCount: number;
   };
   items: OrderLineItem[];
+  billNumber?: string | null;
+  billFrozen?: boolean;
   subtotal: number;
+  discountAmount?: number;
   taxAmount: number;
   totalAmount: number;
+  paidAmount?: number;
+  outstandingBalance?: number;
 }
 
 export interface FloorTable {

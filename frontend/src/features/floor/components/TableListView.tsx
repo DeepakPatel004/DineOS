@@ -52,9 +52,13 @@ export const TableListView: React.FC<TableListViewProps> = ({
             const isSelected = table.id === selectedTableId;
             const order = table.activeOrder;
             const elapsed = order ? formatElapsedMinutes(order.openedAt, nowMs) : '—';
+            const hasPaidPartial = Boolean(order && (order.paidAmount ?? 0) > 0);
+            const balanceDue = order ? (order.outstandingBalance ?? order.totalAmount) : 0;
             const total = order
               ? order.totalAmount > 0
-                ? formatINR(order.totalAmount)
+                ? hasPaidPartial
+                  ? `Due ${formatINR(balanceDue)}`
+                  : formatINR(order.totalAmount)
                 : 'Draft'
               : '—';
 

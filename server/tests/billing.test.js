@@ -493,4 +493,69 @@ describe.skipIf(!hasTestDb)('Phase 7 — Billing, Discounts, Split Payments, Raz
     const { rows: billRec } = await pool.query('SELECT * FROM v_bill_reconciliation');
     expect(billRec).toHaveLength(0);
   });
+
+  it('synchronizes bill total, discount, paidAmount, and outstandingBalance across Floor tables and Orders list after partial payment', async () => {
+    const { rows: [freeTbl] } = await pool.query(
+      `SELECT id FROM dining_table
+       WHERE outlet_id = $1 AND is_active = TRUE
+         AND id NOT IN (SELECT table_id FROM orders WHERE outlet_id = $1 AND table_id IS NOT NULL AND status IN ('DRAFT','ACTIVE','READY_FOR_BILLING'))
+       ORDER BY table_number ASC LIMIT 1`,
+      [chdOutletId]
+    );
+    const orderRes = await request(app)
+      .post(`/api/outlets/${chdOutletId}/orders`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({
+        orderType: 'DINE_IN',
+        tableId: freeTbl.id,
+        guestCount: 2,
+        items: [{ menuItemId: margheritaId, quantity: 2 }],
+      });
+    expect(orderRes.status).toBe(201);
+    const orderId = orderRes.body.data.id;
+
+    await request(app)
+      .post(`/api/orders/${orderId}/send-to-kitchen`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .set('Idempotency-Key', 'sync-test-kot')
+      .send({});
+
+    // Apply discount as Brand Admin, generate bill, and record partial payment of ₹100
+    await request(app)
+      .patch(`/api/orders/${orderId}/discount`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ discountType: 'FIXED', discountValue: 50 });
+
+    const billRes = await request(app)
+      .post(`/api/orders/${orderId}/bill`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({});
+    expect(billRes.status).toBe(200);
+
+    await request(app)
+      .post(`/api/orders/${orderId}/payments`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .set('Idempotency-Key', 'sync-test-pay-1')
+      .send({ method: 'CASH', amount: 100 });
+
+    const [latestBill, tablesRes, ordersRes] = await Promise.all([
+      request(app).get(`/api/orders/${orderId}/bill`).set('Authorization', `Bearer ${chdStaffToken}`),
+      request(app).get(`/api/outlets/${chdOutletId}/tables`).set('Authorization', `Bearer ${chdStaffToken}`),
+      request(app).get(`/api/outlets/${chdOutletId}/orders`).set('Authorization', `Bearer ${chdStaffToken}`),
+    ]);
+
+    const billData = latestBill.body.data.bill;
+    const tableOrder = tablesRes.body.data.find((t) => t.id === freeTbl.id).activeOrder;
+    const listOrder = ordersRes.body.data.find((o) => o.id === orderId);
+
+    expect(tableOrder.totalAmount).toBe(billData.payableAmount);
+    expect(tableOrder.discountAmount).toBe(billData.discountAmount);
+    expect(tableOrder.paidAmount).toBe(100);
+    expect(tableOrder.outstandingBalance).toBe(billData.outstandingBalance);
+
+    expect(listOrder.payableTotal).toBe(billData.payableAmount);
+    expect(listOrder.discountAmount).toBe(billData.discountAmount);
+    expect(listOrder.paidAmount).toBe(100);
+    expect(listOrder.outstandingBalance).toBe(billData.outstandingBalance);
+  });
 });

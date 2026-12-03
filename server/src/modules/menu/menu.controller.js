@@ -39,6 +39,18 @@ export function createMenuController(menuService) {
       }
     },
 
+    async deleteCategory(req, res, next) {
+      try {
+        const result = await menuService.deleteCategory({
+          actor: req.user,
+          categoryId: req.params.categoryId,
+        });
+        return sendSuccess(res, result);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
     async listItems(req, res, next) {
       try {
         const items = await menuService.listItems({
