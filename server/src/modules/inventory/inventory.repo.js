@@ -66,7 +66,18 @@ export function createInventoryRepo(dbPool) {
                 ON oib.outlet_id = o.id AND oib.ingredient_id = i.id
               WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
              '{}'::jsonb
-           ) AS outlet_balances
+           ) AS outlet_balances,
+           COALESCE(
+             (SELECT jsonb_object_agg(
+                o.id::text,
+                COALESCE(oib.low_stock_threshold, i.low_stock_threshold)
+              )
+              FROM outlet o
+              LEFT JOIN outlet_inventory_balance oib
+                ON oib.outlet_id = o.id AND oib.ingredient_id = i.id
+              WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
+             '{}'::jsonb
+           ) AS outlet_thresholds
          FROM ingredient i
          WHERE ${filters.join(' AND ')}
          ORDER BY i.name ASC`,
@@ -93,7 +104,18 @@ export function createInventoryRepo(dbPool) {
                 ON oib.outlet_id = o.id AND oib.ingredient_id = i.id
               WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
              '{}'::jsonb
-           ) AS outlet_balances
+           ) AS outlet_balances,
+           COALESCE(
+             (SELECT jsonb_object_agg(
+                o.id::text,
+                COALESCE(oib.low_stock_threshold, i.low_stock_threshold)
+              )
+              FROM outlet o
+              LEFT JOIN outlet_inventory_balance oib
+                ON oib.outlet_id = o.id AND oib.ingredient_id = i.id
+              WHERE o.brand_id = i.brand_id AND o.is_active = TRUE),
+             '{}'::jsonb
+           ) AS outlet_thresholds
          FROM ingredient i
          WHERE i.id = $1 AND i.brand_id = $2`,
         [ingredientId, brandId]
@@ -171,6 +193,25 @@ export function createInventoryRepo(dbPool) {
         params
       );
       return rowCount > 0;
+    },
+
+    async upsertOutletThreshold(client, { outletId, ingredientId, lowStockThreshold }) {
+      await client.query(
+        `INSERT INTO outlet_inventory_balance (outlet_id, ingredient_id, balance, low_stock_threshold)
+         VALUES ($1, $2, 0, $3)
+         ON CONFLICT (outlet_id, ingredient_id)
+         DO UPDATE SET low_stock_threshold = EXCLUDED.low_stock_threshold`,
+        [outletId, ingredientId, lowStockThreshold]
+      );
+    },
+
+    async clearOutletThresholdOverrides(client, ingredientId) {
+      await client.query(
+        `UPDATE outlet_inventory_balance
+         SET low_stock_threshold = NULL
+         WHERE ingredient_id = $1`,
+        [ingredientId]
+      );
     },
 
     async lockBalanceRow(client, outletId, ingredientId) {

@@ -244,18 +244,199 @@ function classifyAuditCategory(action: string, entityType: string): AuditLogEntr
   return 'ORDER';
 }
 
+function formatAuditRole(role: unknown): string {
+  const map: Record<string, string> = {
+    SUPER_ADMIN: 'Super Admin',
+    BRAND_ADMIN: 'Brand Admin',
+    OUTLET_STAFF: 'Outlet Staff',
+    KITCHEN_STAFF: 'Kitchen Staff',
+  };
+  return typeof role === 'string' && map[role] ? map[role] : String(role ?? '');
+}
+
+function formatAuditFieldName(field: string): string {
+  const labels: Record<string, string> = {
+    tableNumber: 'Table Number',
+    seatingCapacity: 'Seating Capacity',
+    floorName: 'Floor',
+    posX: 'Horizontal Position',
+    posY: 'Vertical Position',
+    shape: 'Table Shape',
+    fullName: 'Full Name',
+    assignedOutletIds: 'Assigned Outlets',
+    isActive: 'Active Status',
+    basePrice: 'Base Price',
+    taxRate: 'GST %',
+    discountPercent: 'Discount %',
+    discountScope: 'Discount Outlets',
+    imageUrl: 'Dish Photo',
+    lowStockThreshold: 'Low-Stock Threshold',
+    outletId: 'Restaurant Scope',
+    categoryId: 'Category',
+  };
+  if (labels[field]) return labels[field];
+  return field
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatAuditActionLabel(action: string): string {
+  const labels: Record<string, string> = {
+    USER_LOGIN: 'Signed In',
+    USER_LOGOUT: 'Signed Out',
+    SUPER_ADMIN_IMPERSONATE: 'Testing Role Switch',
+    SUPER_ADMIN_RESTORED: 'Returned to Super Admin',
+    PIN_UPDATED: 'Lock PIN Updated',
+    USER_CREATED: 'Staff Account Created',
+    USER_UPDATED: 'Staff Account Updated',
+    USER_DEACTIVATED: 'Staff Account Deactivated',
+    USER_DELETED: 'Staff Account Removed',
+    OUTLET_CREATED: 'Restaurant Added',
+    OUTLET_UPDATED: 'Restaurant Updated',
+    OUTLET_DEACTIVATED: 'Restaurant Archived',
+    FLOOR_RENAMED: 'Floor Renamed',
+    FLOOR_REMOVED: 'Floor Removed',
+    TABLE_CREATED: 'Table Added',
+    TABLE_UPDATED: 'Table Updated',
+    TABLE_REMOVED: 'Table Removed',
+    CATEGORY_CREATED: 'Category Created',
+    CATEGORY_UPDATED: 'Category Updated',
+    MENU_ITEM_CREATED: 'Dish Added',
+    MENU_ITEM_UPDATED: 'Dish Updated',
+    MENU_ITEM_DELETED: 'Dish Deleted',
+    MENU_ITEM_DEACTIVATED: 'Dish Archived',
+    MENU_IMAGE_UPLOADED: 'Dish Photo Uploaded',
+    INGREDIENT_CREATED: 'Ingredient Added',
+    INGREDIENT_UPDATED: 'Ingredient Updated',
+    STOCK_ADJUSTED: 'Stock Updated',
+    RECIPE_UPDATED: 'Recipe Updated',
+    ORDER_CREATED: 'Order Opened',
+    KOT_SUBMITTED: 'KOT Sent to Kitchen',
+    KOT_STATUS_UPDATED: 'Kitchen Status Changed',
+    ITEM_CANCELLED: 'Submitted Item Cancelled',
+    BILL_GENERATED: 'Bill Generated',
+    DISCOUNT_APPLIED: 'Order Discount Applied',
+    PAYMENT_RECORDED: 'Payment Recorded',
+    ORDER_CLOSED: 'Order Settled & Closed',
+  };
+  return (
+    labels[action] ??
+    action
+      .toLowerCase()
+      .split('_')
+      .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+      .join(' ')
+  );
+}
+
+function formatAuditDetail(action: string, entityType: string, meta: Record<string, any>): string {
+  if (typeof meta.description === 'string' && meta.description.trim()) {
+    return meta.description.trim();
+  }
+
+  const parts: string[] = [];
+
+  if (action === 'USER_LOGIN') {
+    if (meta.role) return `Session started as ${formatAuditRole(meta.role)}`;
+    return 'Session started';
+  }
+  if (action === 'USER_LOGOUT') return 'Session ended';
+  if (action === 'PIN_UPDATED') return '4-digit tablet lock PIN updated';
+
+  if (action === 'SUPER_ADMIN_IMPERSONATE') {
+    const target = meta.targetEmail || 'staff account';
+    const role = meta.targetRole ? ` (${formatAuditRole(meta.targetRole)})` : '';
+    return `Switched testing view to ${target}${role}`;
+  }
+
+  if (action === 'INGREDIENT_UPDATED') {
+    const ingName = meta.ingredientName || meta.name;
+    if (meta.lowStockThreshold !== undefined) {
+      const scopeLabel = meta.scope === 'OUTLET' ? 'for selected outlet' : 'for all outlets';
+      return `${ingName ? `${ingName}: ` : ''}Alert threshold set to ${meta.lowStockThreshold} (${scopeLabel})`;
+    }
+    if (Array.isArray(meta.updatedFields) && meta.updatedFields.length > 0) {
+      const fields = meta.updatedFields.map((f: string) => formatAuditFieldName(f)).join(', ');
+      return `${ingName ? `${ingName} — ` : ''}Updated ${fields}`;
+    }
+  }
+
+  if (meta.tableNumber) {
+    parts.push(`Table ${meta.tableNumber}`);
+  }
+  if (meta.floorName) {
+    parts.push(`Floor: ${meta.floorName}`);
+  }
+  if (meta.seatingCapacity !== undefined) {
+    parts.push(`${meta.seatingCapacity} seats`);
+  }
+  if (meta.name) {
+    parts.push(String(meta.name));
+  }
+  if (meta.email) {
+    parts.push(String(meta.email));
+  }
+  if (meta.role) {
+    parts.push(`Role: ${formatAuditRole(meta.role)}`);
+  }
+  if (meta.baseUnit) {
+    parts.push(`Unit: ${meta.baseUnit}`);
+  }
+  if (meta.basePrice !== undefined) {
+    parts.push(`Price: ₹${meta.basePrice}`);
+  }
+  if (meta.orderNumber) {
+    parts.push(`Order ${meta.orderNumber}`);
+  }
+  if (meta.billNumber) {
+    parts.push(`Bill ${meta.billNumber}`);
+  }
+  if (meta.kotNumber) {
+    parts.push(`KOT ${meta.kotNumber}`);
+  }
+  if (meta.method && meta.amount !== undefined) {
+    parts.push(`${meta.method} ₹${meta.amount}`);
+  }
+  if (Array.isArray(meta.assignedOutletIds)) {
+    const count = meta.assignedOutletIds.length;
+    parts.push(`${count} ${count === 1 ? 'outlet' : 'outlets'} assigned`);
+  }
+  if (Array.isArray(meta.updatedFields) && meta.updatedFields.length > 0) {
+    const labels = meta.updatedFields
+      .filter((f: string) => f !== 'posX' && f !== 'posY')
+      .map((f: string) => formatAuditFieldName(f));
+    if (labels.length > 0) {
+      parts.push(`Changed: ${labels.join(', ')}`);
+    } else if (meta.updatedFields.includes('posX') || meta.updatedFields.includes('posY')) {
+      parts.push('Repositioned on floor plan');
+    }
+  }
+  if (meta.reason) {
+    parts.push(`Reason: ${meta.reason}`);
+  }
+  if (meta.softDeleted) {
+    parts.push('Kept for historical records');
+  }
+
+  if (parts.length > 0) {
+    return parts.join(' · ');
+  }
+
+  const cleanEntity = (entityType || '').replace(/[_-]+/g, ' ').trim();
+  return cleanEntity ? `${cleanEntity[0].toUpperCase()}${cleanEntity.slice(1)} updated` : 'Record updated';
+}
+
 export function mapApiAuditLog(raw: any): AuditLogEntry {
   const meta = raw.metadata && typeof raw.metadata === 'object' ? raw.metadata : {};
-  const detail =
-    (typeof meta.description === 'string' && meta.description) ||
-    (meta.name ? `${meta.name}` : JSON.stringify(meta));
+  const rawAction = String(raw.action || 'UPDATED').toUpperCase();
   return {
     id: raw.id,
     outletId: raw.outletId ?? 'ALL',
     outletName: raw.outletName ?? null,
-    category: classifyAuditCategory(raw.action, raw.entityType),
-    action: raw.action.replace(/_/g, ' '),
-    detail: detail === '{}' ? raw.entityType : detail,
+    category: classifyAuditCategory(rawAction, raw.entityType),
+    action: formatAuditActionLabel(rawAction),
+    detail: formatAuditDetail(rawAction, raw.entityType, meta),
     actorName: raw.actorName ?? 'System',
     createdAt: raw.createdAt,
   };
@@ -544,6 +725,7 @@ export const liveApi = {
       baseUnit: r.baseUnit as BaseUnit,
       lowStockThreshold: Number(r.lowStockThreshold),
       outletBalances: r.outletBalances ?? {},
+      outletThresholds: r.outletThresholds ?? {},
     }));
   },
 
@@ -560,10 +742,14 @@ export const liveApi = {
       baseUnit: r.baseUnit as BaseUnit,
       lowStockThreshold: Number(r.lowStockThreshold),
       outletBalances: r.outletBalances ?? {},
+      outletThresholds: r.outletThresholds ?? {},
     };
   },
 
-  async updateIngredient(ingredientId: string, input: {lowStockThreshold?: number; name?: string}): Promise<Ingredient> {
+  async updateIngredient(
+    ingredientId: string,
+    input: {lowStockThreshold?: number; outletId?: string; name?: string},
+  ): Promise<Ingredient> {
     const r = await apiClient.patch<any>(`/api/inventory/ingredients/${ingredientId}`, input);
     return {
       id: r.id,
@@ -571,6 +757,7 @@ export const liveApi = {
       baseUnit: r.baseUnit as BaseUnit,
       lowStockThreshold: Number(r.lowStockThreshold),
       outletBalances: r.outletBalances ?? {},
+      outletThresholds: r.outletThresholds ?? {},
     };
   },
 

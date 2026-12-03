@@ -97,6 +97,8 @@ export interface Ingredient {
   lowStockThreshold: number;
   /** Independent per-outlet balances: outletId -> numeric quantity */
   outletBalances: Record<string, number>;
+  /** Effective per-outlet low-stock alert threshold: outletId -> numeric threshold */
+  outletThresholds?: Record<string, number>;
 }
 
 export interface RecipeComponent {

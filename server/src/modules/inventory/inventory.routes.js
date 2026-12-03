@@ -56,6 +56,7 @@ const updateIngredientSchema = z
     name: z.string().trim().min(1).max(120).optional(),
     baseUnit: baseUnitSchema.optional(),
     lowStockThreshold: z.coerce.number().min(0).max(1_000_000).optional(),
+    outletId: z.string().uuid().optional(),
     isActive: z.boolean().optional(),
   })
   .refine((d) => Object.keys(d).length > 0, { message: 'At least one field must be provided.' });

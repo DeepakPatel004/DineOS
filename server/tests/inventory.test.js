@@ -288,4 +288,32 @@ describe.skipIf(!hasTestDb)('Phase 6 — Inventory Ledger, Low-Stock & Recipes A
       .set('Authorization', `Bearer ${adminToken}`);
     expect(rec.body.data.healthy).toBe(true);
   });
+
+  it('supports updating ingredient low-stock thresholds per outlet and across all outlets', async () => {
+    // Override Refined Flour threshold only for Chandigarh (CHD) above its 10000g opening stock
+    const chdOverride = await request(app)
+      .patch(`/api/inventory/ingredients/${flourId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ outletId: chdOutletId, lowStockThreshold: 12000 });
+    expect(chdOverride.status).toBe(200);
+    expect(chdOverride.body.data.outletThresholds[chdOutletId]).toBe(12000);
+    expect(chdOverride.body.data.outletThresholds[mohOutletId]).not.toBe(12000);
+
+    // CHD stock endpoint sees new 12000 threshold & marks low stock accordingly
+    const chdStock = await request(app)
+      .get(`/api/outlets/${chdOutletId}/inventory?search=Refined%20Flour`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(chdStock.body.data[0].lowStockThreshold).toBe(12000);
+    expect(chdStock.body.data[0].isLowStock).toBe(true);
+
+    // Updating threshold without outletId applies uniformly to ALL outlets (clears per-outlet overrides)
+    const allUpdate = await request(app)
+      .patch(`/api/inventory/ingredients/${flourId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ lowStockThreshold: 250 });
+    expect(allUpdate.status).toBe(200);
+    expect(allUpdate.body.data.lowStockThreshold).toBe(250);
+    expect(allUpdate.body.data.outletThresholds[chdOutletId]).toBe(250);
+    expect(allUpdate.body.data.outletThresholds[mohOutletId]).toBe(250);
+  });
 });

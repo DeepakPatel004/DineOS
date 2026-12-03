@@ -22,6 +22,10 @@ function mapIngredient(row) {
   for (const [oid, val] of Object.entries(row.outlet_balances || {})) {
     balances[oid] = Number(val);
   }
+  const thresholds = {};
+  for (const [oid, val] of Object.entries(row.outlet_thresholds || {})) {
+    thresholds[oid] = Number(val);
+  }
   return {
     id: row.id,
     brandId: row.brand_id,
@@ -30,6 +34,7 @@ function mapIngredient(row) {
     lowStockThreshold: Number(row.low_stock_threshold),
     isActive: row.is_active,
     outletBalances: balances,
+    outletThresholds: thresholds,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -172,12 +177,26 @@ export function createInventoryService({ inventoryRepo, dbPool }) {
           throw notFound('Ingredient not found.');
         }
 
+        if (input.outletId) {
+          const valid = await inventoryRepo.findActiveOutletsInBrand(
+            client,
+            actor.brandId,
+            [input.outletId]
+          );
+          if (valid.length === 0) {
+            throw notFound('Outlet not found.');
+          }
+        }
+
+        const isOutletScopedThreshold =
+          Boolean(input.outletId) && input.lowStockThreshold !== undefined;
+
         try {
           await inventoryRepo.updateIngredient(client, ingredientId, actor.brandId, {
             name: input.name,
             baseUnit: input.baseUnit,
             lowStockThreshold:
-              input.lowStockThreshold !== undefined
+              !isOutletScopedThreshold && input.lowStockThreshold !== undefined
                 ? input.lowStockThreshold.toFixed(3)
                 : undefined,
             isActive: input.isActive,
@@ -189,13 +208,29 @@ export function createInventoryService({ inventoryRepo, dbPool }) {
           throw err;
         }
 
+        if (isOutletScopedThreshold) {
+          await inventoryRepo.upsertOutletThreshold(client, {
+            outletId: input.outletId,
+            ingredientId,
+            lowStockThreshold: input.lowStockThreshold.toFixed(3),
+          });
+        } else if (input.lowStockThreshold !== undefined) {
+          await inventoryRepo.clearOutletThresholdOverrides(client, ingredientId);
+        }
+
         await inventoryRepo.writeAuditLog(client, {
           brandId: actor.brandId,
+          outletId: input.outletId ?? null,
           actorUserId: actor.id,
           action: 'INGREDIENT_UPDATED',
           entityType: 'ingredient',
           entityId: ingredientId,
-          metadata: { updatedFields: Object.keys(input) },
+          metadata: {
+            ingredientName: input.name ?? existing.name,
+            lowStockThreshold: input.lowStockThreshold,
+            scope: input.outletId ? 'OUTLET' : 'ALL_OUTLETS',
+            updatedFields: Object.keys(input),
+          },
         });
 
         const updated = await inventoryRepo.findIngredientByIdInBrand(
