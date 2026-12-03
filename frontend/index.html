@@ -31,7 +31,12 @@
   </head>
   <body class="bg-white text-[#202124] antialiased selection:bg-[#E85D35]/15 selection:text-[#202124]">
     <div id="root"></div>
-    <script src="https://checkout.razorpay.com/v1/checkout.js" async></script>
+    <script
+      src="https://checkout.razorpay.com/v1/checkout.js"
+      async
+      onload="this.dataset.rzpStatus='loaded'"
+      onerror="this.dataset.rzpStatus='error'"
+    ></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

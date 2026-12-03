@@ -671,29 +671,45 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   const ensureRazorpayCheckoutLoaded = (): Promise<boolean> => {
     if (window.Razorpay) return Promise.resolve(true);
     return new Promise((resolve) => {
-      const existing = document.querySelector<HTMLScriptElement>(
-        'script[src="https://checkout.razorpay.com/v1/checkout.js"]',
-      );
+      const src = 'https://checkout.razorpay.com/v1/checkout.js';
+      const existing = document.querySelector<HTMLScriptElement>(`script[src="${src}"]`);
       if (existing) {
-        let settled = false;
-        const finish = (ok: boolean) => {
-          if (settled) return;
-          settled = true;
-          resolve(ok);
-        };
-        existing.addEventListener('load', () => finish(Boolean(window.Razorpay)), {once: true});
-        existing.addEventListener('error', () => finish(false), {once: true});
-        window.setTimeout(() => finish(Boolean(window.Razorpay)), 6000);
-        return;
+        const status = existing.dataset.rzpStatus;
+        if (status === 'error' || (status === 'loaded' && !window.Razorpay)) {
+          existing.remove();
+        } else {
+          let settled = false;
+          const finish = (ok: boolean) => {
+            if (settled) return;
+            settled = true;
+            resolve(ok);
+          };
+          existing.addEventListener('load', () => finish(Boolean(window.Razorpay)), {once: true});
+          existing.addEventListener('error', () => finish(false), {once: true});
+          window.setTimeout(() => finish(Boolean(window.Razorpay)), 3500);
+          return;
+        }
       }
       const script = document.createElement('script');
-      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.src = src;
       script.async = true;
-      script.onload = () => resolve(Boolean(window.Razorpay));
-      script.onerror = () => resolve(false);
+      script.onload = () => {
+        script.dataset.rzpStatus = 'loaded';
+        resolve(Boolean(window.Razorpay));
+      };
+      script.onerror = () => {
+        script.dataset.rzpStatus = 'error';
+        resolve(false);
+      };
       document.body.appendChild(script);
     });
   };
+
+  useEffect(() => {
+    if (isBillingModalOpen) {
+      void ensureRazorpayCheckoutLoaded();
+    }
+  }, [isBillingModalOpen]);
 
   const handleRazorpayCheckout = async () => {
     if (!activeOrder || isBusy || payMethod !== 'UPI') return;
@@ -718,8 +734,8 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         setIsBusy(false);
         setShowManualUpi(true);
         onNotify({
-          title: 'Razorpay popup blocked or offline',
-          description: 'You can record the counter UPI reference directly below.',
+          title: 'Razorpay script failed to load',
+          description: 'Check network or browser tracker/popup blocker, or record UPI reference below.',
           tone: 'warning',
         });
         return;
