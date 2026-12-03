@@ -31,13 +31,14 @@ import {ROLE_PERMISSIONS, type StaffUser} from './features/operations/types/oper
 import {OrdersPosScreen} from './features/orders/components/OrdersPosScreen';
 import {useToast} from './hooks/useToast';
 import {AppShell} from './layouts/AppShell';
-import {apiClient} from './services/api-client';
+import {ApiError, apiClient} from './services/api-client';
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
-      retry: 1,
+      retry: (failureCount, error) =>
+        failureCount < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
     },
   },
 });
@@ -66,6 +67,9 @@ function DineOSWorkspace() {
   } | null>(null);
   const [recentTakeaways, setRecentTakeaways] = useState<TakeawayOrderResult[]>([]);
   const floorBulkBusyRef = useRef(false);
+  const hasActiveSessionRef = useRef(false);
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
 
   const handleStoreMutated = useCallback(() => {
     setStoreRevision((r) => r + 1);
@@ -74,6 +78,7 @@ function DineOSWorkspace() {
 
   const routeUserIntoWorkspace = useCallback(
     (nextUser: StaffUser, preferredOutletIds?: string[]) => {
+      hasActiveSessionRef.current = true;
       const nextPerms = ROLE_PERMISSIONS[nextUser.role];
       setCurrentUser(nextUser);
       setSelectedTableId(null);
@@ -104,6 +109,8 @@ function DineOSWorkspace() {
 
     apiClient.setOnUnauthorized(() => {
       if (cancelled) return;
+      const wasSignedIn = hasActiveSessionRef.current;
+      hasActiveSessionRef.current = false;
       void qc.cancelQueries();
       qc.clear();
       setCurrentUser(null);
@@ -116,6 +123,13 @@ function DineOSWorkspace() {
       setRecentTakeaways([]);
       setStatePreview('none');
       setInventoryScopeRequest(null);
+      if (wasSignedIn) {
+        showToastRef.current({
+          title: 'Session ended',
+          description: 'Your account was deactivated, modified, or signed out. Sign in again.',
+          tone: 'warning',
+        });
+      }
     });
 
     const token = apiClient.getAuthToken();
@@ -156,6 +170,33 @@ function DineOSWorkspace() {
   // Outlets Query (fetched once authenticated and not in Super Admin hub)
   const workspaceActive = Boolean(currentUser && !showSuperAdminHub);
   const outletsQuery = useOutlets(workspaceActive);
+
+  // Live session heartbeat: detects account deactivation (401 auto-logout), role edits, or outlet reassignments
+  const sessionSyncQuery = useQuery({
+    queryKey: ['auth-session-sync', currentUser?.id],
+    queryFn: () => liveApi.me(),
+    enabled: workspaceActive,
+    staleTime: 8_000,
+    refetchInterval: 10_000,
+  });
+
+  useEffect(() => {
+    const syncedUser = sessionSyncQuery.data?.user;
+    if (!syncedUser || !currentUser || syncedUser.id !== currentUser.id) return;
+    const prevKey = `${currentUser.role}|${currentUser.accessibleOutletIds?.join(',') ?? ''}`;
+    const nextKey = `${syncedUser.role}|${syncedUser.accessibleOutletIds?.join(',') ?? ''}`;
+    if (prevKey !== nextKey) {
+      routeUserIntoWorkspace(
+        syncedUser,
+        (sessionSyncQuery.data?.outlets ?? []).map((o) => o.id),
+      );
+      showToastRef.current({
+        title: 'Account permissions updated',
+        description: 'Synced your assigned outlets and workspace access.',
+        tone: 'info',
+      });
+    }
+  }, [sessionSyncQuery.data, currentUser, routeUserIntoWorkspace]);
   const allOutlets = outletsQuery.data ?? [];
 
   const accessibleOutlets = useMemo(() => {

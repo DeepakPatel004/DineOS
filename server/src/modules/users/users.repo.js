@@ -126,7 +126,7 @@ export function createUsersRepo(dbPool) {
         `SELECT EXISTS (SELECT 1 FROM orders WHERE created_by = $1)
              OR EXISTS (SELECT 1 FROM inventory_movement WHERE created_by = $1)
              OR EXISTS (SELECT 1 FROM payment WHERE recorded_by = $1)
-             OR EXISTS (SELECT 1 FROM kot WHERE started_by = $1 OR ready_by = $1)
+             OR EXISTS (SELECT 1 FROM kot WHERE created_by = $1 OR started_by = $1 OR ready_by = $1)
              OR EXISTS (SELECT 1 FROM kot_status_history WHERE changed_by = $1)
              OR EXISTS (SELECT 1 FROM order_line_cancellation WHERE cancelled_by = $1)
              OR EXISTS (SELECT 1 FROM bill WHERE created_by = $1)

@@ -513,4 +513,90 @@ describe.skipIf(!hasTestDb)('Phase 4 — POS Ordering, Incremental KOT & Idempot
     const oldShot = kot1.lines[0].recipeSnapshot.find((r) => r.ingredientId === espresso.id);
     expect(oldShot.quantityPerDish).toBe(60);
   });
+
+  it('prevents 4 different staff/admin accounts from racing past last ingredient portion simultaneously', async () => {
+    // Create 2 additional Chandigarh Outlet Staff accounts (so 4 distinct accounts race simultaneously)
+    const [extra1Res, extra2Res] = await Promise.all([
+      request(app)
+        .post('/api/users')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          email: 'race.staff1@urbanfork.in',
+          password: 'Password@123',
+          fullName: 'Race Waiter 1',
+          role: 'OUTLET_STAFF',
+          assignedOutletIds: [chdOutletId],
+          pin: '2233',
+        }),
+      request(app)
+        .post('/api/users')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          email: 'race.staff2@urbanfork.in',
+          password: 'Password@123',
+          fullName: 'Race Waiter 2',
+          role: 'OUTLET_STAFF',
+          assignedOutletIds: [chdOutletId],
+          pin: '3344',
+        }),
+    ]);
+    expect(extra1Res.status).toBe(201);
+    expect(extra2Res.status).toBe(201);
+
+    const [login1, login2] = await Promise.all([
+      request(app).post('/api/auth/login').send({ email: 'race.staff1@urbanfork.in', password: 'Password@123' }),
+      request(app).post('/api/auth/login').send({ email: 'race.staff2@urbanfork.in', password: 'Password@123' }),
+    ]);
+    const token3 = login1.body.data.token;
+    const token4 = login2.body.data.token;
+
+    // Set Mohali Tortilla Wrap or Chandigarh Chicken Patty? Use Paneer Slab on Chandigarh set to exactly 120g (1 Crispy Paneer Burger)
+    const { rows: [paneer] } = await pool.query("SELECT id FROM ingredient WHERE name = 'Paneer Slab'");
+    const { rows: [burger] } = await pool.query("SELECT id FROM menu_item WHERE name = 'Crispy Paneer Burger'");
+    const { rows: [balRow] } = await pool.query(
+      'SELECT COALESCE(balance, 0)::numeric(14,3) AS bal FROM outlet_inventory_balance WHERE outlet_id = $1 AND ingredient_id = $2',
+      [chdOutletId, paneer.id]
+    );
+    const { rows: [adminRow] } = await pool.query("SELECT id FROM app_user WHERE email = 'admin@urbanfork.in'");
+    const delta = (120 - Number(balRow?.bal ?? 0)).toFixed(3);
+    if (Number(delta) !== 0) {
+      await pool.query(
+        `INSERT INTO inventory_movement (outlet_id, ingredient_id, movement_type, quantity_delta, reason, created_by)
+         VALUES ($1, $2, 'MANUAL_ADJUSTMENT', $3, '4-account race test setup', $4)`,
+        [chdOutletId, paneer.id, delta, adminRow.id]
+      );
+    }
+
+    const racers = [chdStaffToken, adminToken, token3, token4];
+    const drafts = await Promise.all(
+      racers.map((tok, i) =>
+        request(app)
+          .post(`/api/outlets/${chdOutletId}/orders`)
+          .set('Authorization', `Bearer ${tok}`)
+          .send({
+            orderType: 'TAKEAWAY',
+            customerLabel: `Racer Account ${i + 1}`,
+            items: [{ menuItemId: burger.id, quantity: 1 }],
+          })
+      )
+    );
+    expect(drafts.every((d) => d.status === 201)).toBe(true);
+
+    // All 4 different accounts click Send to Kitchen simultaneously
+    const sends = await Promise.all(
+      drafts.map((d, i) =>
+        request(app)
+          .post(`/api/orders/${d.body.data.id}/send-to-kitchen`)
+          .set('Authorization', `Bearer ${racers[i]}`)
+          .set('Idempotency-Key', `four-acct-race-${i + 1}`)
+          .send({ enforceStockCheck: true })
+      )
+    );
+
+    const winners = sends.filter((r) => r.status === 201);
+    const losers = sends.filter((r) => r.status === 409);
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(3);
+    expect(losers.every((r) => r.body.error.code === 'INSUFFICIENT_STOCK')).toBe(true);
+  });
 });

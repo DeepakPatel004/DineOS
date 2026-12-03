@@ -438,4 +438,54 @@ describe.skipIf(!hasTestDb)('Phase 3 — Menu, Dish Image Abstraction, Availabil
     expect(deletedRes.status).toBe(200);
     expect(deletedRes.body.data.deleted).toBe(true);
   });
+
+  it('safely archives instead of 500-crashing when permanently deleting a dish held in an open draft order', async () => {
+    const catList = await request(app)
+      .get('/api/menu/categories')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const catId = catList.body.data[0].id;
+
+    const dishRes = await request(app)
+      .post('/api/menu/items')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        categoryId: catId,
+        name: 'Limited Saffron Tart',
+        description: 'Seasonal limited dessert',
+        basePrice: 250,
+        taxRate: 5,
+        isVeg: true,
+        availableOutletIds: [chdOutletId],
+      });
+    expect(dishRes.status).toBe(201);
+    const dishId = dishRes.body.data.id;
+
+    // Staff puts this dish into an unsubmitted Takeaway draft order
+    const orderRes = await request(app)
+      .post(`/api/outlets/${chdOutletId}/orders`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .send({
+        orderType: 'TAKEAWAY',
+        customerLabel: 'Draft Race Guest',
+        items: [{ menuItemId: dishId, quantity: 1 }],
+      });
+    expect(orderRes.status).toBe(201);
+
+    // Admin tries to permanently delete the dish -> archives cleanly instead of FK 500 crash
+    const delDish = await request(app)
+      .delete(`/api/menu/items/${dishId}?permanent=true`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(delDish.status).toBe(200);
+    expect(delDish.body.data.deleted).toBe(false);
+    expect(delDish.body.data.archived).toBe(true);
+
+    // Attempting Send to Kitchen on that draft fails cleanly with 409 ITEM_UNAVAILABLE
+    const sendRes = await request(app)
+      .post(`/api/orders/${orderRes.body.data.id}/send-to-kitchen`)
+      .set('Authorization', `Bearer ${chdStaffToken}`)
+      .set('Idempotency-Key', 'kot-deleted-draft-dish')
+      .send({});
+    expect(sendRes.status).toBe(409);
+    expect(sendRes.body.error.code).toBe('ITEM_UNAVAILABLE');
+  });
 });

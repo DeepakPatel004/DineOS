@@ -32,6 +32,7 @@ import type {
   StaffUser,
 } from '@/src/features/operations/types/operations.types';
 import {formatElapsedMinutes, formatINR} from '@/src/utils/format';
+import {ApiError} from '@/src/services/api-client';
 
 declare global {
   interface Window {
@@ -66,6 +67,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
   const [menuSearch, setMenuSearch] = useState('');
   const [vegOnly, setVegOnly] = useState(false);
   const queryClient = useQueryClient();
+  const inFlightAddByItemRef = useRef<Map<string, number>>(new Map());
   const [noteEditingLineId, setNoteEditingLineId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [cancelTargetLine, setCancelTargetLine] = useState<ManagedOrderLine | null>(null);
@@ -145,6 +147,33 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     [activeOrderDetailReady, orderDetailQuery.data, openOrders, activeOrderId],
   );
 
+    const orderDetailData = orderDetailQuery.data?.order;
+    const isDetailNotFound =
+      Boolean(activeOrderId) &&
+      orderDetailQuery.isError &&
+      orderDetailQuery.error instanceof ApiError &&
+      orderDetailQuery.error.status === 404;
+    const isDetailExternallyEnded =
+      Boolean(activeOrderId && orderDetailData && orderDetailData.id === activeOrderId) &&
+      (orderDetailData?.state === 'CLOSED' || orderDetailData?.state === 'CANCELLED');
+
+  // Recover cleanly if another terminal/account closes or deletes the viewed order
+  useEffect(() => {
+    if (!isDetailNotFound && !isDetailExternallyEnded) return;
+    setIsBillingModalOpen(false);
+    setCancelTargetLine(null);
+    setCancelReason('');
+    setSelectedOrderId(null);
+    void Promise.all([ordersQuery.refetch(), menuBundleQuery.refetch()]);
+    void queryClient.invalidateQueries({queryKey: ['tables']});
+    void queryClient.invalidateQueries({queryKey: ['kitchen-tickets']});
+    onNotify({
+      title: 'Order updated by another terminal',
+      description: 'That order was closed or removed elsewhere. Open orders refreshed.',
+      tone: 'info',
+    });
+  }, [isDetailNotFound, isDetailExternallyEnded]);
+
   // Clear stale line/modal form state whenever switching to another order or outlet
   useEffect(() => {
     setNoteEditingLineId(null);
@@ -216,6 +245,16 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
     void queryClient.invalidateQueries({queryKey: ['inventory-ingredients']});
     void queryClient.invalidateQueries({queryKey: ['dashboard-metrics']});
     onMutated();
+  };
+
+  const recoverFromConflict = () => {
+    void Promise.all([
+      ordersQuery.refetch(),
+      activeOrderId ? orderDetailQuery.refetch() : Promise.resolve(),
+      menuBundleQuery.refetch(),
+    ]);
+    void queryClient.invalidateQueries({queryKey: ['tables']});
+    void queryClient.invalidateQueries({queryKey: ['kitchen-tickets']});
   };
 
   const draftStockStatus = useMemo(() => {
@@ -292,9 +331,10 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       return;
     }
     const targetItem = draftStockStatus.itemById.get(itemId);
+    const inFlightSameItem = inFlightAddByItemRef.current.get(itemId) ?? 0;
     if (targetItem) {
       const remainingAfterCart = getRemainingPortionsAfterCart(targetItem);
-      if (remainingAfterCart !== null && remainingAfterCart <= 0) {
+      if (remainingAfterCart !== null && remainingAfterCart - inFlightSameItem <= 0) {
         onNotify({
           title: `Insufficient stock for ${targetItem.name}`,
           description: targetItem.lowStockReason || 'Ingredients are exhausted or already in this cart.',
@@ -303,16 +343,24 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         return;
       }
     }
+    inFlightAddByItemRef.current.set(itemId, inFlightSameItem + 1);
     try {
       await liveApi.addOrderItem(activeOrder.id, {menuItemId: itemId, quantity: 1});
       await refreshOrderQueries();
     } catch (err) {
-      void menuBundleQuery.refetch();
+      recoverFromConflict();
       onNotify({
         title: 'Cannot add item',
         description: err instanceof Error ? err.message : 'Item unavailable in this outlet.',
         tone: 'error',
       });
+    } finally {
+      const nextCount = Math.max(0, (inFlightAddByItemRef.current.get(itemId) ?? 1) - 1);
+      if (nextCount === 0) {
+        inFlightAddByItemRef.current.delete(itemId);
+      } else {
+        inFlightAddByItemRef.current.set(itemId, nextCount);
+      }
     }
   };
 
@@ -364,7 +412,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
       }
       await refreshOrderQueries();
     } catch (err) {
-      void menuBundleQuery.refetch();
+      recoverFromConflict();
       onNotify({
         title: 'Could not update item',
         description: err instanceof Error ? err.message : 'Use Cancel with reason for submitted items.',
@@ -389,6 +437,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         tone: 'info',
       });
     } catch (err) {
+      recoverFromConflict();
       onNotify({
         title: 'Could not clear draft items',
         description: err instanceof Error ? err.message : 'Please try again.',
@@ -441,9 +490,12 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         tone: stockWarnings.length > 0 ? 'warning' : 'success',
       });
     } catch (err) {
-      await Promise.all([menuBundleQuery.refetch(), orderDetailQuery.refetch(), ordersQuery.refetch()]);
+      recoverFromConflict();
       onNotify({
-        title: 'Blocked — Insufficient ingredient stock',
+        title:
+          err instanceof ApiError && err.code === 'INSUFFICIENT_STOCK'
+            ? 'Blocked — Insufficient ingredient stock'
+            : 'Cannot send to Kitchen',
         description: err instanceof Error ? err.message : 'Please adjust draft items and try again.',
         tone: 'error',
       });
@@ -480,6 +532,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         tone: 'warning',
       });
     } catch (err) {
+      recoverFromConflict();
       onNotify({
         title: 'Cancellation failed',
         description: err instanceof Error ? err.message : 'Unable to cancel item.',
@@ -582,6 +635,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         tone: 'success',
       });
     } catch (err) {
+      recoverFromConflict();
       onNotify({
         title: 'Payment rejected',
         description: err instanceof Error ? err.message : 'Invalid payment entry.',
@@ -712,6 +766,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         tone: 'success',
       });
     } catch (err) {
+      recoverFromConflict();
       onNotify({
         title: 'Cannot close order yet',
         description: err instanceof Error ? err.message : 'Closure prerequisites not met.',
@@ -739,6 +794,7 @@ export const OrdersPosScreen: React.FC<OrdersPosScreenProps> = ({
         tone: 'info',
       });
     } catch (err) {
+      recoverFromConflict();
       onNotify({
         title: 'Cannot delete order',
         description: err instanceof Error ? err.message : 'Remove or cancel all items first.',

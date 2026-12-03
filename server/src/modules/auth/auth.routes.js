@@ -35,7 +35,7 @@ export function createAuthRouter({ env, dbPool }) {
   const requireAuth = authenticate({ env, dbPool });
   const authRateLimit = createRateLimiter({
     windowMs: 15 * 60 * 1000,
-    maxRequests: 30,
+    maxRequests: 100,
     keyPrefix: 'auth',
     enabled: !env?.isTest,
   });

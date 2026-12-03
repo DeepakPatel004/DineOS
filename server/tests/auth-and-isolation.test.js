@@ -264,4 +264,95 @@ describe.skipIf(!hasTestDb)('Phase 2 — Authentication, Roles & Outlet Isolatio
       .set('Authorization', `Bearer ${switchedToken}`);
     expect(canSwitchAgain.status).toBe(200);
   });
+
+  it('continues open orders & KOTs cleanly via peers when the creator staff account is deactivated/deleted', async () => {
+    const adminLogin = await loginAs('admin@urbanfork.in');
+    const adminToken = adminLogin.body.data.token;
+
+    // Create a temporary staff user who will open an order, send KOT, and then be removed/deactivated
+    const createTemp = await request(app)
+      .post('/api/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        email: 'temp.kot.staff@urbanfork.in',
+        password: 'Password@123',
+        fullName: 'Temp Waiter',
+        role: 'OUTLET_STAFF',
+        assignedOutletIds: [mohOutletId],
+        pin: '4321',
+      });
+    expect(createTemp.status).toBe(201);
+    const tempUserId = createTemp.body.data.id;
+
+    const [tempLogin, peerStaffLogin, mohKitchenLogin] = await Promise.all([
+      loginAs('temp.kot.staff@urbanfork.in', 'Password@123'),
+      loginAs('staff.moh@urbanfork.in'),
+      loginAs('kitchen.moh@urbanfork.in'),
+    ]);
+    const tempToken = tempLogin.body.data.token;
+    const peerToken = peerStaffLogin.body.data.token;
+    const mohKitchenToken = mohKitchenLogin.body.data.token;
+
+    const { rows: [coffee] } = await pool.query("SELECT id FROM menu_item WHERE name = 'Iced Cold Coffee'");
+    const orderRes = await request(app)
+      .post(`/api/outlets/${mohOutletId}/orders`)
+      .set('Authorization', `Bearer ${tempToken}`)
+      .send({
+        orderType: 'TAKEAWAY',
+        customerLabel: 'Deactivated Creator Order',
+        items: [{ menuItemId: coffee.id, quantity: 1 }],
+      });
+    expect(orderRes.status).toBe(201);
+    const orderId = orderRes.body.data.id;
+
+    const kotRes = await request(app)
+      .post(`/api/orders/${orderId}/send-to-kitchen`)
+      .set('Authorization', `Bearer ${tempToken}`)
+      .set('Idempotency-Key', 'kot-by-deactivated-staff')
+      .send({ enforceStockCheck: true });
+    expect(kotRes.status).toBe(201);
+    const kotId = kotRes.body.data.kot.id;
+
+    // Admin calls delete on temp user -> soft-deactivates without FK error, blocks temp JWT immediately
+    const delUserRes = await request(app)
+      .delete(`/api/users/${tempUserId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(delUserRes.status).toBe(200);
+    expect(delUserRes.body.data.deactivated).toBe(true);
+
+    const blockedTemp = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${tempToken}`);
+    expect(blockedTemp.status).toBe(401);
+    expect(blockedTemp.body.error.code).toBe('USER_INACTIVE');
+
+    // Kitchen finishes the ticket and peer outlet staff settles & closes the deactivated waiter's order seamlessly
+    const prepRes = await request(app)
+      .patch(`/api/kitchen/tickets/${kotId}/status`)
+      .set('Authorization', `Bearer ${mohKitchenToken}`)
+      .send({ status: 'PREPARING' });
+    expect(prepRes.status).toBe(200);
+    const readyRes = await request(app)
+      .patch(`/api/kitchen/tickets/${kotId}/status`)
+      .set('Authorization', `Bearer ${mohKitchenToken}`)
+      .send({ status: 'READY' });
+    expect(readyRes.status).toBe(200);
+
+    const billRes = await request(app)
+      .post(`/api/orders/${orderId}/bill`)
+      .set('Authorization', `Bearer ${peerToken}`)
+      .send({});
+    expect(billRes.status).toBe(200);
+    const payRes = await request(app)
+      .post(`/api/orders/${orderId}/payments`)
+      .set('Authorization', `Bearer ${peerToken}`)
+      .set('Idempotency-Key', 'pay-deactivated-staff-order')
+      .send({ method: 'CASH', amount: billRes.body.data.bill.payableAmount });
+    expect(payRes.status).toBe(201);
+    const closeRes = await request(app)
+      .post(`/api/orders/${orderId}/close`)
+      .set('Authorization', `Bearer ${peerToken}`);
+    expect(closeRes.status).toBe(200);
+    expect(closeRes.body.data.status).toBe('CLOSED');
+  });
 });

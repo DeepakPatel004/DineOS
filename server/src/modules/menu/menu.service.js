@@ -620,22 +620,35 @@ export function createMenuService({ menuRepo, dbPool, imageStorage }) {
         if (permanent) {
           const hasHistory = await menuRepo.hasMenuItemOrderHistory(client, itemId);
           if (!hasHistory) {
-            await menuRepo.deleteMenuItemHard(client, itemId, actor.brandId);
-            await menuRepo.writeAuditLog(client, {
-              brandId: actor.brandId,
-              actorUserId: actor.id,
-              action: 'MENU_ITEM_DELETED',
-              entityType: 'menu_item',
-              entityId: itemId,
-              metadata: { name: existing.name },
-            });
-            return {
-              id: itemId,
-              name: existing.name,
-              isActive: false,
-              deleted: true,
-              archived: false,
-            };
+            await client.query('SAVEPOINT sp_item_delete');
+            let hardDeleted = false;
+            try {
+              await menuRepo.deleteMenuItemHard(client, itemId, actor.brandId);
+              await client.query('RELEASE SAVEPOINT sp_item_delete');
+              hardDeleted = true;
+            } catch (err) {
+              await client.query('ROLLBACK TO SAVEPOINT sp_item_delete');
+              if (err.code !== '23503') {
+                throw err;
+              }
+            }
+            if (hardDeleted) {
+              await menuRepo.writeAuditLog(client, {
+                brandId: actor.brandId,
+                actorUserId: actor.id,
+                action: 'MENU_ITEM_DELETED',
+                entityType: 'menu_item',
+                entityId: itemId,
+                metadata: { name: existing.name },
+              });
+              return {
+                id: itemId,
+                name: existing.name,
+                isActive: false,
+                deleted: true,
+                archived: false,
+              };
+            }
           }
         }
 
